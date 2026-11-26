@@ -18,7 +18,10 @@
     "autoload-dev": {
         "psr-4": {
             "Aclips\\ClassOverride\\Tests\\": "tests/"
-        }
+        },
+        "classmap": [
+            "tests/Fixtures/"
+        ]
     },
     "scripts": {
         "test": "phpunit"

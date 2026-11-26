@@ -2,12 +2,57 @@
 
 namespace Aclips\ClassOverride\Tests;
 
+use Aclips\ClassOverride\Compiler\ClassCompiler;
 use Aclips\ClassOverride\Exception\OverrideException;
 use Aclips\ClassOverride\Loader;
+use Aclips\ClassOverride\Override;
+use Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\MultiA;
+use Aclips\ClassOverride\Tests\Fixtures\Original\MultiB;
+use Aclips\ClassOverride\Tests\Fixtures\Original\MultiSibling;
+use Aclips\ClassOverride\Tests\Fixtures\Original\SameOriginal;
+use Aclips\ClassOverride\Tests\Fixtures\Original\SameOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Original\SecondClass;
+use Aclips\ClassOverride\Tests\Fixtures\Override\BasicOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\ExtraOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\MultiAOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\MultiBOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\SecondOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride;
 use PHPUnit\Framework\TestCase;
 
 final class LoaderTest extends TestCase
 {
+    /** @var list<string> */
+    private array $configFiles = [];
+
+    protected function tearDown(): void
+    {
+        foreach ($this->configFiles as $file) {
+            if (is_file($file)) {
+                unlink($file);
+            }
+        }
+    }
+
+    private function initWith(array $map): void
+    {
+        $entries = [];
+        foreach ($map as $original => $override) {
+            $entries[] = sprintf(
+                '%s => [\'class\' => %s]',
+                var_export($original, true),
+                var_export($override, true)
+            );
+        }
+
+        $path = sys_get_temp_dir() . '/class-override-e2e-' . uniqid('', true) . '.php';
+        file_put_contents($path, '<?php return [' . implode(', ', $entries) . '];');
+        $this->configFiles[] = $path;
+
+        Override::init($path);
+    }
+
     public function testLoadIgnoresClassesNotInConfig(): void
     {
         $loader = new Loader([
@@ -60,5 +105,211 @@ final class LoaderTest extends TestCase
         $this->expectExceptionMessage('trait');
 
         $loader->load($target);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testBasicOverrideEndToEnd(): void
+    {
+        $this->initWith([BasicClass::class => BasicOverride::class]);
+
+        $this->assertFalse(class_exists(BasicClass::class, false));
+        $this->assertFalse(class_exists(BasicOverride::class, false));
+
+        $object = new BasicClass('bob');
+
+        $this->assertInstanceOf(BasicOverride::class, $object);
+        $this->assertInstanceOf(BasicClass::class, $object);
+        $this->assertSame('override:orig-hello', $object->hello());
+        $this->assertSame('orig-secret', $object->callSecret());
+        $this->assertSame('bob', $object->name());
+        $this->assertSame(42, $object->baseValue());
+        $this->assertSame('trait', $object->traitLabel());
+        $this->assertSame(BasicClass::KIND, 'basic');
+        $this->assertSame('override-make:orig-make', BasicClass::make());
+        $this->assertSame(
+            ClassCompiler::virtualFqcn(BasicClass::class),
+            $object->selfName()
+        );
+        $this->assertSame(BasicOverride::class, $object->staticName());
+        $this->assertSame(
+            ClassCompiler::virtualFqcn(BasicClass::class),
+            $object->magicClass()
+        );
+        $this->assertInstanceOf(
+            ClassCompiler::virtualFqcn(BasicClass::class),
+            $object->makeSelf()
+        );
+
+        $direct = new BasicOverride();
+        $this->assertInstanceOf(BasicClass::class, $direct);
+
+        $this->assertTrue(class_exists(BasicClass::class, true));
+        $this->assertSame('override:orig-hello', (new BasicClass())->hello());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testMultipleIndependentOverrides(): void
+    {
+        $this->initWith([
+            BasicClass::class => BasicOverride::class,
+            SecondClass::class => SecondOverride::class,
+        ]);
+
+        $this->assertSame('override:orig-hello', (new BasicClass())->hello());
+        $this->assertSame(11, (new SecondClass())->value());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSiblingLoadsAfterOverride(): void
+    {
+        $this->initWith([
+            MultiA::class => MultiAOverride::class,
+            MultiB::class => MultiBOverride::class,
+        ]);
+
+        $this->assertSame('A-o', (new MultiA())->who());
+        $this->assertSame('B-o', (new MultiB())->who());
+        $this->assertTrue(class_exists(MultiSibling::class, true));
+        $this->assertSame('sibling', (new MultiSibling())->who());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSiblingLoadsBeforeOverride(): void
+    {
+        $this->initWith([
+            MultiA::class => MultiAOverride::class,
+            MultiB::class => MultiBOverride::class,
+        ]);
+
+        $this->assertTrue(class_exists(MultiSibling::class, true));
+        $this->assertSame('sibling', (new MultiSibling())->who());
+
+        $this->assertSame('A-o', (new MultiA())->who());
+        $this->assertSame('B-o', (new MultiB())->who());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSameFileOriginalAndOverride(): void
+    {
+        $this->initWith([SameOriginal::class => SameOverride::class]);
+
+        $object = new SameOriginal();
+
+        $this->assertInstanceOf(SameOverride::class, $object);
+        $this->assertSame('override:orig', $object->tag());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testLoadingOverrideWhenOriginalDeclaredThrows(): void
+    {
+        $this->initWith([BasicClass::class => BasicOverride::class]);
+
+        require_once __DIR__ . '/Fixtures/Original/BasicClass.php';
+        $this->assertTrue(class_exists(BasicClass::class, false));
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage(BasicClass::class);
+
+        new BasicOverride();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testMissingSourceThrows(): void
+    {
+        $this->initWith([
+            'Vendor\\NoSuch\\Original' => 'Vendor\\NoSuch\\Override',
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('Vendor\\NoSuch\\Original');
+
+        new \Vendor\NoSuch\Original();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testWrongParentThrows(): void
+    {
+        $this->initWith([SecondClass::class => WrongParentOverride::class]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage(SecondClass::class);
+
+        new SecondClass();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testTwoComposerClassLoaders(): void
+    {
+        $second = new \Composer\Autoload\ClassLoader();
+        $second->addPsr4('SecondVendor\\Extra\\', __DIR__ . '/FixturesSecond/');
+        spl_autoload_register([$second, 'loadClass'], true, false);
+
+        $this->initWith([
+            'SecondVendor\\Extra\\ExtraClass' => ExtraOverride::class,
+        ]);
+
+        $object = new \SecondVendor\Extra\ExtraClass();
+
+        $this->assertInstanceOf(ExtraOverride::class, $object);
+        $this->assertSame('extra-override', $object->extra());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testWithoutComposerClassLoaderThrows(): void
+    {
+        class_exists(OverrideException::class, true);
+
+        $this->initWith([BasicClass::class => BasicOverride::class]);
+
+        $saved = [];
+        foreach (spl_autoload_functions() as $function) {
+            if (is_array($function)
+                && isset($function[0], $function[1])
+                && $function[0] instanceof \Composer\Autoload\ClassLoader) {
+                $saved[] = $function;
+                spl_autoload_unregister($function);
+            }
+        }
+
+        try {
+            $this->expectException(OverrideException::class);
+            $this->expectExceptionMessage('Composer ClassLoader');
+
+            new BasicClass();
+        } finally {
+            foreach ($saved as $function) {
+                spl_autoload_register($function, true, false);
+            }
+        }
     }
 }

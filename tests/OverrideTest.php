@@ -260,6 +260,46 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
+    public function testInitFailsWhenOriginalAlreadyDeclared(): void
+    {
+        require_once __DIR__ . '/Fixtures/Original/BasicClass.php';
+        $this->assertTrue(class_exists(\Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass::class, false));
+
+        $path = $this->writeConfig(
+            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\BasicClass"'
+            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\BasicOverride"]];'
+        );
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('already declared');
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOverrideAlreadyDeclared(): void
+    {
+        require_once __DIR__ . '/Fixtures/Override/WrongParentOverride.php';
+        $this->assertTrue(class_exists(\Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride::class, false));
+
+        $path = $this->writeConfig(
+            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\SecondClass"'
+            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\WrongParentOverride"]];'
+        );
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('WrongParentOverride');
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
     public function testInitRegistersLoaderAtFrontOfAutoloadQueue(): void
     {
         $path = $this->writeConfig(

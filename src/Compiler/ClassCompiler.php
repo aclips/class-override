@@ -3,6 +3,7 @@
 namespace Aclips\ClassOverride\Compiler;
 
 use Aclips\ClassOverride\Exception\OverrideException;
+use PhpParser\Node;
 use PhpParser\Node\Stmt\Class_;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
@@ -47,6 +48,24 @@ final class ClassCompiler
      */
     public function compileOriginal(string $filePath, array $configFqcns): string
     {
+        return $this->compile($filePath, $configFqcns, []);
+    }
+
+    /**
+     * Generates PHP code for the source file. Classes listed in $renameFqcns
+     * that are declared in the file are renamed to their virtual names. Classes
+     * listed in $parentReplacements must be declared in the file and must
+     * extend the expected parent; their parent is replaced with the virtual
+     * parent class. All other declarations are preserved as they are.
+     *
+     * @param list<string> $renameFqcns
+     * @param array<string, string> $parentReplacements child FQCN => expected parent FQCN
+     */
+    public function compile(
+        string $filePath,
+        array $renameFqcns = [],
+        array $parentReplacements = []
+    ): string {
         $stmts = $this->finder->parseFile($filePath);
 
         $traverser = new NodeTraverser();
@@ -54,19 +73,18 @@ final class ClassCompiler
         $stmts = $traverser->traverse($stmts);
 
         $classes = $this->finder->collectClasses($stmts);
-        $configured = array_flip($configFqcns);
 
         $rename = [];
-        $found = [];
+        $found = false;
 
-        foreach ($configured as $fqcn => $true) {
+        foreach ($renameFqcns as $fqcn) {
             $nodes = $classes[$fqcn] ?? [];
 
             if ($nodes === []) {
                 continue;
             }
 
-            $found[] = $fqcn;
+            $found = true;
 
             foreach ($nodes as $node) {
                 if ($node->isFinal()) {
@@ -80,15 +98,56 @@ final class ClassCompiler
                 $this->assertParentExtensible($fqcn, $node, $classes, $filePath);
 
                 $virtual = self::virtualFqcn($fqcn);
-                $short = substr($virtual, strrpos($virtual, '\\') + 1);
-                $rename[spl_object_id($node)] = $short;
+                $rename[spl_object_id($node)] = substr($virtual, strrpos($virtual, '\\') + 1);
             }
         }
 
-        if ($found === []) {
+        foreach ($parentReplacements as $childFqcn => $parentFqcn) {
+            $nodes = $classes[$childFqcn] ?? [];
+
+            if ($nodes === []) {
+                throw new OverrideException(sprintf(
+                    'Class "%s" not found in file "%s".',
+                    $childFqcn,
+                    $filePath
+                ));
+            }
+
+            $found = true;
+            $virtual = self::virtualFqcn($parentFqcn);
+
+            foreach ($nodes as $node) {
+                if ($node->extends === null) {
+                    throw new OverrideException(sprintf(
+                        'Class "%s" in file "%s" must extend "%s", but it does not declare a parent class.',
+                        $childFqcn,
+                        $filePath,
+                        $parentFqcn
+                    ));
+                }
+
+                $resolvedParent = $node->extends->toString();
+
+                if ($resolvedParent !== $parentFqcn) {
+                    throw new OverrideException(sprintf(
+                        'Class "%s" in file "%s" must extend "%s", but extends "%s".',
+                        $childFqcn,
+                        $filePath,
+                        $parentFqcn,
+                        $resolvedParent
+                    ));
+                }
+
+                $node->extends = new Node\Name\FullyQualified($virtual);
+            }
+        }
+
+        if (!$found) {
+            $expected = array_merge($renameFqcns, array_keys($parentReplacements));
+
             throw new OverrideException(sprintf(
                 'None of the configured classes (%s) were found in file "%s".',
-                implode(', ', $configFqcns),
+                implode(', ', $expected),
                 $filePath
             ));
         }

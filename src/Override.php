@@ -62,8 +62,49 @@ final class Override
         }
 
         self::validateConfig($config, $configPath);
+        self::assertTargetsNotDeclared($config, $configPath);
 
         return $config;
+    }
+
+    private static function assertTargetsNotDeclared(array $config, string $configPath): void
+    {
+        foreach ($config as $original => $entry) {
+            foreach ([$original, $entry['class']] as $name) {
+                if (class_exists($name, false)) {
+                    throw new OverrideException(sprintf(
+                        'Cannot initialize ClassOverride: class "%s" is already declared '
+                        . '(config "%s"). Initialize ClassOverride before the class is loaded.',
+                        $name,
+                        $configPath
+                    ));
+                }
+
+                if (interface_exists($name, false)) {
+                    throw new OverrideException(sprintf(
+                        'Cannot initialize ClassOverride: "%s" is already declared as an interface (config "%s").',
+                        $name,
+                        $configPath
+                    ));
+                }
+
+                if (trait_exists($name, false)) {
+                    throw new OverrideException(sprintf(
+                        'Cannot initialize ClassOverride: "%s" is already declared as a trait (config "%s").',
+                        $name,
+                        $configPath
+                    ));
+                }
+
+                if (enum_exists($name, false)) {
+                    throw new OverrideException(sprintf(
+                        'Cannot initialize ClassOverride: "%s" is already declared as an enum (config "%s").',
+                        $name,
+                        $configPath
+                    ));
+                }
+            }
+        }
     }
 
     private static function validateConfig(array $config, string $configPath): void
