@@ -1,1 +1,235 @@
 # class-override
+
+Runtime PHP class overriding with inheritance.
+
+`aclips/class-override` lets you replace a named class from a third-party
+package with your own descendant without modifying the package sources. The
+library prepares a virtual copy of the original class, points your class at
+it, loads your class and registers it under the original name with
+`class_alias()`. Existing code keeps working with the original name, while
+`new OriginalName()` creates your object and `parent::method()` calls the
+original implementation.
+
+## Requirements
+
+- PHP `^8.1`
+- Composer
+- `nikic/php-parser` `^5.0` (installed automatically as a dependency)
+- Sources of the overridden classes must be resolvable through a registered
+  Composer `ClassLoader`
+- The library must be initialized before the first access to any overridden
+  class
+
+## Installation
+
+```bash
+composer require aclips/class-override
+```
+
+## Configuration
+
+Configuration is a PHP file that returns an array. The key is the fully
+qualified name of the original class, `class` is the fully qualified name of
+your class, `replace` is an optional map of method visibility changes for the
+original class.
+
+```php
+<?php
+
+return [
+    \Vendor\Package\SomeClass::class => [
+        'class' => \App\Override\SomeClass::class,
+    ],
+
+    \Vendor\Package\AnotherClass::class => [
+        'class' => \App\Override\AnotherClass::class,
+        'replace' => [
+            'someMethod' => [
+                'visibility' => 'public',
+            ],
+        ],
+    ],
+];
+```
+
+Allowed `visibility` values: `public`, `protected`, `private`.
+
+## Override class
+
+Your class extends the original class as usual:
+
+```php
+<?php
+
+namespace App\Override;
+
+class SomeClass extends \Vendor\Package\SomeClass
+{
+    public function someMethod(): string
+    {
+        return 'custom';
+    }
+}
+```
+
+## Initialization
+
+Initialize the library once after loading Composer autoload and before the
+first access to any overridden class:
+
+```php
+<?php
+
+require_once __DIR__ . '/vendor/autoload.php';
+
+\Aclips\ClassOverride\Override::init(
+    __DIR__ . '/config/override.php'
+);
+```
+
+PHP cannot replace a class that is already declared, so initialization after
+the original class has been loaded throws an `OverrideException`. The same
+applies when the original or override class is already declared at the moment
+of `init()`. Initialize first, then use the classes.
+
+Calling `init()` twice with the same configuration is a no-op. Calling it
+again with a different configuration throws an `OverrideException`.
+
+## Replace
+
+`replace` changes the visibility of methods on the original class. This is
+useful when you need to call or override a method that is `protected` or
+`private` in the original class.
+
+```php
+<?php
+
+return [
+    \Vendor\Package\SomeClass::class => [
+        'class' => \App\Override\SomeClass::class,
+        'replace' => [
+            'someMethod' => [
+                'visibility' => 'public',
+            ],
+        ],
+    ],
+];
+```
+
+Behavior of `replace`:
+
+- method names are matched case-insensitively;
+- a missing method, an unknown key or an invalid visibility value throws an
+  `OverrideException`;
+- changing visibility does not remove `final`: changing the visibility of a
+  `final` method throws an `OverrideException`, because the method still
+  cannot be overridden;
+- `replace` only changes visibility, it never changes the method body;
+- `static` and `abstract` modifiers are preserved.
+
+## Limitations and known features
+
+- Already declared classes cannot be replaced. `init()` and the loader throw
+  an `OverrideException` instead of silently doing nothing.
+- `final` classes and `final` methods cannot be overridden.
+- Interfaces, traits and enums cannot be overridden.
+- Classes provided by PHP extensions cannot be overridden.
+- Sources are located only through Composer `ClassLoader` instances
+  registered in `spl_autoload_functions()`. Arbitrary autoloaders without a
+  path lookup API are not supported. Several Composer loaders are supported:
+  the first one that resolves the class wins.
+- Classes loaded with a direct `require` before initialization are not
+  handled.
+- Method bodies cannot be replaced through configuration, only visibility.
+- Inside the overridden original class, `self::class` and `__CLASS__` return
+  the internal virtual class name, not the original name. `static::` binds to
+  your class, exactly as with normal inheritance. `new self()` creates an
+  instance of the virtual class.
+- Top-level executable code in an overridden source file must not trigger the
+  loading of a class that is declared later in the same file.
+- Requiring the override class file directly after initialization is not
+  supported.
+- Generated files are cached in `sys_get_temp_dir()/aclips-class-override`.
+  The cache key includes the source path and content hash, the configured
+  class names and replace settings, and the versions of the compiler, PHP and
+  `nikic/php-parser`. Changing any of them regenerates the file.
+
+## Full minimal example
+
+Layout:
+
+```text
+project/
+├── composer.json
+├── config/
+│   └── override.php
+├── src/
+│   ├── Override/
+│   │   └── SomeClass.php
+│   └── ...
+└── vendor/
+```
+
+`composer.json`:
+
+```json
+{
+    "require": {
+        "aclips/class-override": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    }
+}
+```
+
+`config/override.php`:
+
+```php
+<?php
+
+return [
+    \Vendor\Package\SomeClass::class => [
+        'class' => \App\Override\SomeClass::class,
+    ],
+];
+```
+
+`src/Override/SomeClass.php`:
+
+```php
+<?php
+
+namespace App\Override;
+
+class SomeClass extends \Vendor\Package\SomeClass
+{
+    public function someMethod(): string
+    {
+        return 'custom:' . parent::someMethod();
+    }
+}
+```
+
+Bootstrap:
+
+```php
+<?php
+
+require_once __DIR__ . '/vendor/autoload.php';
+
+\Aclips\ClassOverride\Override::init(__DIR__ . '/config/override.php');
+
+$object = new \Vendor\Package\SomeClass();
+
+var_dump($object instanceof \App\Override\SomeClass); // true
+echo $object->someMethod();                          // your implementation
+```
+
+## Tests
+
+```bash
+composer test
+```
