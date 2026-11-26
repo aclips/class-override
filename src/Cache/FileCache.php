@@ -73,9 +73,11 @@ final class FileCache
             return $file;
         }
 
-        if (!is_dir($this->directory)
+        if (
+            !is_dir($this->directory)
             && !@mkdir($this->directory, 0777, true)
-            && !is_dir($this->directory)) {
+            && !is_dir($this->directory)
+        ) {
             throw new OverrideException(sprintf(
                 'Cannot create cache directory "%s".',
                 $this->directory
@@ -112,8 +114,10 @@ final class FileCache
 
     private static function parserVersion(): string
     {
-        if (class_exists(InstalledVersions::class)
-            && InstalledVersions::isInstalled('nikic/php-parser')) {
+        if (
+            class_exists(InstalledVersions::class)
+            && InstalledVersions::isInstalled('nikic/php-parser')
+        ) {
             return InstalledVersions::getVersion('nikic/php-parser') ?? 'unknown';
         }
 

@@ -218,24 +218,31 @@ final class ClassCompiler
     }
 
     /**
-     * @param list<\PhpParser\Node\Stmt> $stmts
+     * @param array<\PhpParser\Node> $stmts
      * @param array<int, string> $rename spl object id => new short name
-     * @return list<\PhpParser\Node\Stmt>
+     * @return array<\PhpParser\Node>
      */
     private function renameDeclarations(array $stmts, array $rename): array
     {
         $renamer = new class ($rename) extends NodeVisitorAbstract {
+            /**
+             * @param array<int, string> $rename
+             */
             public function __construct(private array $rename)
             {
             }
 
-            public function enterNode(\PhpParser\Node $node): void
+            public function enterNode(\PhpParser\Node $node)
             {
-                if ($node instanceof Class_
+                if (
+                    $node instanceof Class_
                     && $node->name !== null
-                    && isset($this->rename[spl_object_id($node)])) {
+                    && isset($this->rename[spl_object_id($node)])
+                ) {
                     $node->name = new \PhpParser\Node\Identifier($this->rename[spl_object_id($node)]);
                 }
+
+                return null;
             }
         };
 

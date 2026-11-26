@@ -51,7 +51,7 @@ final class ClassFinder
      * anonymous classes are not included. A key may map to several nodes when
      * the same name is declared more than once in the file.
      *
-     * @param list<Node\Stmt> $stmts
+     * @param array<Node> $stmts
      * @return array<string, list<Class_>>
      */
     public function collectClasses(array $stmts): array
@@ -62,27 +62,31 @@ final class ClassFinder
 
             private ?string $namespace = null;
 
-            public function enterNode(Node $node): void
+            public function enterNode(Node $node)
             {
                 if ($node instanceof Node\Stmt\Namespace_) {
                     $this->namespace = $node->name !== null ? $node->name->toString() : null;
                 }
 
                 if (!$node instanceof Class_ || $node->name === null) {
-                    return;
+                    return null;
                 }
 
                 $name = $node->name->toString();
                 $full = $this->namespace !== null ? $this->namespace . '\\' . $name : $name;
 
                 $this->classes[$full][] = $node;
+
+                return null;
             }
 
-            public function leaveNode(Node $node): void
+            public function leaveNode(Node $node)
             {
                 if ($node instanceof Node\Stmt\Namespace_) {
                     $this->namespace = null;
                 }
+
+                return null;
             }
         };
 

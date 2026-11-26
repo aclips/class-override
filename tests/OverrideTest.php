@@ -5,6 +5,7 @@ namespace Aclips\ClassOverride\Tests;
 use Aclips\ClassOverride\Exception\OverrideException;
 use Aclips\ClassOverride\Loader;
 use Aclips\ClassOverride\Override;
+use Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride;
 use PHPUnit\Framework\TestCase;
 
 final class OverrideTest extends TestCase
@@ -169,7 +170,8 @@ final class OverrideTest extends TestCase
     public function testInitFailsOnInvalidMethodNameInReplace(): void
     {
         $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "replace" => ["bad method" => ["visibility" => "public"]]]];'
+            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
+            . ' "replace" => ["bad method" => ["visibility" => "public"]]]];'
         );
 
         $this->expectException(OverrideException::class);
@@ -185,7 +187,8 @@ final class OverrideTest extends TestCase
     public function testInitFailsWhenReplaceEntryIsNotArray(): void
     {
         $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "replace" => ["someMethod" => "public"]]];'
+            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
+            . ' "replace" => ["someMethod" => "public"]]];'
         );
 
         $this->expectException(OverrideException::class);
@@ -201,7 +204,8 @@ final class OverrideTest extends TestCase
     public function testInitFailsOnUnknownReplaceKey(): void
     {
         $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "replace" => ["someMethod" => ["visibility" => "public", "extra" => 1]]]];'
+            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
+            . ' "replace" => ["someMethod" => ["visibility" => "public", "extra" => 1]]]];'
         );
 
         $this->expectException(OverrideException::class);
@@ -217,7 +221,8 @@ final class OverrideTest extends TestCase
     public function testInitFailsOnInvalidVisibility(): void
     {
         $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "replace" => ["someMethod" => ["visibility" => "internal"]]]];'
+            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
+            . ' "replace" => ["someMethod" => ["visibility" => "internal"]]]];'
         );
 
         $this->expectException(OverrideException::class);
@@ -247,7 +252,8 @@ final class OverrideTest extends TestCase
     public function testInitFailsWhenVisibilityMissing(): void
     {
         $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "replace" => ["someMethod" => []]]];'
+            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
+            . ' "replace" => ["someMethod" => []]]];'
         );
 
         $this->expectException(OverrideException::class);
@@ -283,7 +289,7 @@ final class OverrideTest extends TestCase
     public function testInitFailsWhenOverrideAlreadyDeclared(): void
     {
         require_once __DIR__ . '/Fixtures/Override/WrongParentOverride.php';
-        $this->assertTrue(class_exists(\Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride::class, false));
+        $this->assertTrue(class_exists(WrongParentOverride::class, false));
 
         $path = $this->writeConfig(
             '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\SecondClass"'

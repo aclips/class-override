@@ -41,6 +41,10 @@ final class LoaderTest extends TestCase
         }
     }
 
+    /**
+     * @param array<string, string> $map original FQCN => override FQCN
+     * @param array<string, array<string, mixed>> $replace original FQCN => replace map
+     */
     private function initWith(array $map, array $replace = []): void
     {
         $config = [];
@@ -364,9 +368,11 @@ final class LoaderTest extends TestCase
 
         $saved = [];
         foreach (spl_autoload_functions() as $function) {
-            if (is_array($function)
+            if (
+                is_array($function)
                 && isset($function[0], $function[1])
-                && $function[0] instanceof \Composer\Autoload\ClassLoader) {
+                && $function[0] instanceof \Composer\Autoload\ClassLoader
+            ) {
                 $saved[] = $function;
                 spl_autoload_unregister($function);
             }

@@ -174,8 +174,10 @@ final class FileCacheTest extends TestCase
         $this->assertSame($first, $second);
         $this->assertSame('original', file_get_contents($first));
 
-        $entries = scandir($this->directory);
-        $entries = array_values(array_diff($entries, ['.', '..']));
+        $entries = array_filter(
+            scandir($this->directory) ?: [],
+            static fn (string $entry): bool => $entry !== '.' && $entry !== '..'
+        );
         sort($entries);
 
         $this->assertSame(['k3.php'], $entries);

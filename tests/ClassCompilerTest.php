@@ -232,7 +232,8 @@ final class ClassCompilerTest extends TestCase
     {
         $ns = $this->namespace();
         $path = $this->file(
-            "<?php namespace $ns; class Target extends \\Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\FinalParent {}"
+            "<?php namespace $ns; class Target extends"
+            . " \\Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\FinalParent {}"
         );
         $fqcn = $ns . '\\Target';
 

@@ -127,6 +127,10 @@ final class MethodModifier
             'public' => Modifiers::PUBLIC,
             'protected' => Modifiers::PROTECTED,
             'private' => Modifiers::PRIVATE,
+            default => throw new OverrideException(sprintf(
+                'Invalid visibility "%s": allowed values are public, protected, private.',
+                $visibility
+            )),
         };
     }
 }

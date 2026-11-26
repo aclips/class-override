@@ -17,6 +17,7 @@ final class Loader
 
     private FileCache $cache;
 
+    /** @var array<string, array{class: string, replace?: array<string, array<string, mixed>>}> */
     private array $config;
 
     /** @var array<string, string> */
@@ -31,6 +32,9 @@ final class Loader
     /** @var array<string, string> */
     private array $generatedState = [];
 
+    /**
+     * @param array<string, array{class: string, replace?: array<string, array<string, mixed>>}> $config
+     */
     public function __construct(array $config)
     {
         $this->config = $config;
@@ -194,6 +198,7 @@ final class Loader
 
             $originalPath = $this->findSource($original, false);
             if ($originalPath !== null) {
+                $this->registerPath($originalPath);
                 $this->pathConfigs[$originalPath]['rename'][$original] = true;
 
                 if (isset($entry['replace'])) {
@@ -203,17 +208,27 @@ final class Loader
 
             $overridePath = $this->findSource($override, false);
             if ($overridePath !== null) {
+                $this->registerPath($overridePath);
                 $this->pathConfigs[$overridePath]['parents'][$override] = $original;
             }
         }
 
         foreach ($this->pathConfigs as &$pathConfig) {
-            $pathConfig['rename'] = array_keys($pathConfig['rename'] ?? []);
-            $pathConfig['parents'] = $pathConfig['parents'] ?? [];
-            $pathConfig['replace'] = $pathConfig['replace'] ?? [];
+            $pathConfig['rename'] = array_keys($pathConfig['rename']);
         }
 
         unset($pathConfig);
+    }
+
+    private function registerPath(string $path): void
+    {
+        if (!isset($this->pathConfigs[$path])) {
+            $this->pathConfigs[$path] = [
+                'rename' => [],
+                'parents' => [],
+                'replace' => [],
+            ];
+        }
     }
 
     private function ensureCombined(string $path): void

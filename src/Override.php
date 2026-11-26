@@ -9,6 +9,7 @@ final class Override
 {
     private const VISIBILITIES = ['public', 'protected', 'private'];
 
+    /** @var array<string, array{class: string, replace?: array<string, array<string, mixed>>}>|null */
     private static ?array $config = null;
 
     private static ?Loader $loader = null;
@@ -33,6 +34,9 @@ final class Override
         spl_autoload_register([self::$loader, 'load'], true, true);
     }
 
+    /**
+     * @return array<string, array{class: string, replace?: array<string, array<string, mixed>>}>
+     */
     private static function readConfig(string $configPath): array
     {
         if (!is_file($configPath) || !is_readable($configPath)) {
@@ -67,6 +71,9 @@ final class Override
         return $config;
     }
 
+    /**
+     * @param array<string, array{class: string, replace?: array<string, array<string, mixed>>}> $config
+     */
     private static function assertTargetsNotDeclared(array $config, string $configPath): void
     {
         foreach ($config as $original => $entry) {
@@ -107,6 +114,9 @@ final class Override
         }
     }
 
+    /**
+     * @param array<string, mixed> $config
+     */
     private static function validateConfig(array $config, string $configPath): void
     {
         foreach ($config as $original => $entry) {
@@ -114,7 +124,7 @@ final class Override
                 throw new OverrideException(sprintf(
                     'Override config entry key must be a fully qualified class name, got %s with value %s: %s',
                     get_debug_type($original),
-                    is_scalar($original) ? var_export($original, true) : get_debug_type($original),
+                    var_export($original, true),
                     $configPath
                 ));
             }
@@ -224,8 +234,10 @@ final class Override
                 ));
             }
 
-            if (!is_string($settings['visibility'])
-                || !in_array($settings['visibility'], self::VISIBILITIES, true)) {
+            if (
+                !is_string($settings['visibility'])
+                || !in_array($settings['visibility'], self::VISIBILITIES, true)
+            ) {
                 throw new OverrideException(sprintf(
                     'Invalid visibility %s for method "%s" of "%s": allowed values are public, protected, private: %s',
                     is_string($settings['visibility'])
