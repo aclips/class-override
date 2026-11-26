@@ -13,6 +13,8 @@ use ReflectionClass;
 
 final class ClassCompiler
 {
+    public const VERSION = '1';
+
     private const VIRTUAL_SUFFIX = '_acov_';
 
     private ClassFinder $finder;

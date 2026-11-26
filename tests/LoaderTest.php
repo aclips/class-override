@@ -383,4 +383,180 @@ final class LoaderTest extends TestCase
             }
         }
     }
+
+    private function generatedCacheDirectory(): string
+    {
+        return sys_get_temp_dir() . '/aclips-class-override';
+    }
+
+    /** @return list<string> */
+    private function generatedCacheFiles(): array
+    {
+        $files = glob($this->generatedCacheDirectory() . '/*.php');
+
+        if ($files === false) {
+            return [];
+        }
+
+        sort($files);
+
+        return $files;
+    }
+
+    private function clearGeneratedCache(): void
+    {
+        foreach (glob($this->generatedCacheDirectory() . '/*.php') ?: [] as $file) {
+            unlink($file);
+        }
+
+        foreach (glob($this->generatedCacheDirectory() . '/*.tmp') ?: [] as $file) {
+            unlink($file);
+        }
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testGeneratedCacheIsWrittenOnFirstUse(): void
+    {
+        $this->clearGeneratedCache();
+
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith([BasicClass::class => BasicOverride::class]);
+        new BasicClass();
+
+        $this->assertCount(2, array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testGeneratedCacheIsReusedOnSecondUse(): void
+    {
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith([BasicClass::class => BasicOverride::class]);
+        new BasicClass();
+
+        $this->assertSame([], array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSourceChangeProducesNewCacheEntry(): void
+    {
+        $this->clearGeneratedCache();
+        $this->writeInvalidationFixture('one');
+
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith(['Invalidation\\Inv' => 'Invalidation\\InvOverride']);
+        $this->assertSame('o:one', (new \Invalidation\Inv())->value());
+
+        $this->assertCount(2, array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testChangedSourceIsCompiledAgain(): void
+    {
+        $this->writeInvalidationFixture('two');
+
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith(['Invalidation\\Inv' => 'Invalidation\\InvOverride']);
+        $this->assertSame('o:two', (new \Invalidation\Inv())->value());
+
+        $this->assertCount(1, array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConfigChangeProducesNewCacheEntry(): void
+    {
+        $this->clearGeneratedCache();
+        $this->writeConfigInvalidationFixture();
+
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith(['ConfigChange\\Cfg' => 'ConfigChange\\CfgOverride']);
+        $this->assertSame('v', (new \ConfigChange\Cfg())->value());
+
+        $this->assertCount(2, array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testChangedReplaceConfigIsCompiledAgain(): void
+    {
+        $this->writeConfigInvalidationFixture();
+
+        $before = $this->generatedCacheFiles();
+
+        $this->initWith(
+            ['ConfigChange\\Cfg' => 'ConfigChange\\CfgOverride'],
+            ['ConfigChange\\Cfg' => ['value' => ['visibility' => 'public']]]
+        );
+        $this->assertSame('v', (new \ConfigChange\Cfg())->value());
+
+        $this->assertCount(1, array_diff($this->generatedCacheFiles(), $before));
+    }
+
+    private function writeInvalidationFixture(string $value): void
+    {
+        $directory = sys_get_temp_dir() . '/class-override-invalidation-src';
+
+        if (!is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        file_put_contents(
+            $directory . '/Inv.php',
+            '<?php namespace Invalidation; class Inv { public function value(): string { return "'
+            . $value
+            . '"; } }'
+        );
+        file_put_contents(
+            $directory . '/InvOverride.php',
+            '<?php namespace Invalidation; class InvOverride extends \\Invalidation\\Inv'
+            . ' { public function value(): string { return "o:" . parent::value(); } }'
+        );
+
+        $loader = new \Composer\Autoload\ClassLoader();
+        $loader->addPsr4('Invalidation\\', $directory);
+        spl_autoload_register([$loader, 'loadClass'], true, false);
+    }
+
+    private function writeConfigInvalidationFixture(): void
+    {
+        $directory = sys_get_temp_dir() . '/class-override-config-invalidation';
+
+        if (!is_dir($directory)) {
+            mkdir($directory, 0777, true);
+        }
+
+        file_put_contents(
+            $directory . '/Cfg.php',
+            '<?php namespace ConfigChange; class Cfg { public function value(): string { return "v"; } }'
+        );
+        file_put_contents(
+            $directory . '/CfgOverride.php',
+            '<?php namespace ConfigChange; class CfgOverride extends \\ConfigChange\\Cfg {}'
+        );
+
+        $loader = new \Composer\Autoload\ClassLoader();
+        $loader->addPsr4('ConfigChange\\', $directory);
+        spl_autoload_register([$loader, 'loadClass'], true, false);
+    }
 }

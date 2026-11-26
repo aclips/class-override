@@ -2,6 +2,7 @@
 
 namespace Aclips\ClassOverride;
 
+use Aclips\ClassOverride\Cache\FileCache;
 use Aclips\ClassOverride\Compiler\ClassCompiler;
 use Aclips\ClassOverride\Compiler\ClassFinder;
 use Aclips\ClassOverride\Exception\OverrideException;
@@ -13,6 +14,8 @@ final class Loader
     private ClassFinder $finder;
 
     private ClassCompiler $compiler;
+
+    private FileCache $cache;
 
     private array $config;
 
@@ -33,6 +36,7 @@ final class Loader
         $this->config = $config;
         $this->finder = new ClassFinder();
         $this->compiler = new ClassCompiler($this->finder);
+        $this->cache = new FileCache(FileCache::defaultDirectory());
 
         foreach ($config as $original => $entry) {
             $this->valueToKey[$entry['class']] = $original;
@@ -230,13 +234,29 @@ final class Loader
                 ));
             }
 
-            $code = $this->compiler->compile(
-                $path,
-                $pathConfig['rename'],
-                $pathConfig['parents'],
-                $pathConfig['replace']
-            );
-            $generated = $this->writeGenerated($path, $code);
+            $key = $this->cache->sourceKey($path, [
+                'rename' => $pathConfig['rename'],
+                'parents' => $pathConfig['parents'],
+                'replace' => $pathConfig['replace'],
+            ]);
+            $generated = $this->cache->file($key);
+
+            if (!is_file($generated)) {
+                $code = $this->compiler->compile(
+                    $path,
+                    $pathConfig['rename'],
+                    $pathConfig['parents'],
+                    $pathConfig['replace']
+                );
+                $generated = $this->cache->write($key, $code);
+            }
+
+            if (!is_readable($generated)) {
+                throw new OverrideException(sprintf(
+                    'Generated class source "%s" is not readable.',
+                    $generated
+                ));
+            }
 
             require $generated;
         } catch (Throwable $e) {
@@ -246,49 +266,6 @@ final class Loader
         }
 
         $this->generatedState[$path] = 'done';
-    }
-
-    private function writeGenerated(string $sourcePath, string $code): string
-    {
-        $directory = sys_get_temp_dir() . '/aclips-class-override';
-
-        if (!is_dir($directory) && !mkdir($directory, 0777, true) && !is_dir($directory)) {
-            throw new OverrideException(sprintf(
-                'Cannot create cache directory "%s" for generated class sources.',
-                $directory
-            ));
-        }
-
-        $file = $directory . '/' . hash('sha256', $sourcePath . "\0" . $code) . '.php';
-
-        if (is_file($file)) {
-            return $file;
-        }
-
-        $temporary = $file . '.' . bin2hex(random_bytes(8)) . '.tmp';
-        $written = file_put_contents($temporary, $code);
-
-        if ($written === false || $written !== strlen($code)) {
-            @unlink($temporary);
-
-            throw new OverrideException(sprintf(
-                'Cannot write generated class source "%s" (from "%s").',
-                $temporary,
-                $sourcePath
-            ));
-        }
-
-        if (!rename($temporary, $file)) {
-            @unlink($temporary);
-
-            throw new OverrideException(sprintf(
-                'Cannot move generated class source to "%s" (from "%s").',
-                $file,
-                $temporary
-            ));
-        }
-
-        return $file;
     }
 
     private function findSource(string $class, bool $required): ?string
