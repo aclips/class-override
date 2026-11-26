@@ -19,10 +19,13 @@ final class ClassCompiler
 
     private Standard $printer;
 
+    private MethodModifier $methodModifier;
+
     public function __construct(ClassFinder $finder)
     {
         $this->finder = $finder;
         $this->printer = new Standard();
+        $this->methodModifier = new MethodModifier();
     }
 
     public static function virtualFqcn(string $fqcn): string
@@ -53,18 +56,21 @@ final class ClassCompiler
 
     /**
      * Generates PHP code for the source file. Classes listed in $renameFqcns
-     * that are declared in the file are renamed to their virtual names. Classes
-     * listed in $parentReplacements must be declared in the file and must
-     * extend the expected parent; their parent is replaced with the virtual
-     * parent class. All other declarations are preserved as they are.
+     * that are declared in the file are renamed to their virtual names and get
+     * their "replace" visibility changes applied. Classes listed in
+     * $parentReplacements must be declared in the file and must extend the
+     * expected parent; their parent is replaced with the virtual parent class.
+     * All other declarations are preserved as they are.
      *
      * @param list<string> $renameFqcns
      * @param array<string, string> $parentReplacements child FQCN => expected parent FQCN
+     * @param array<string, array<string, mixed>> $replaceByClass class FQCN => replace map
      */
     public function compile(
         string $filePath,
         array $renameFqcns = [],
-        array $parentReplacements = []
+        array $parentReplacements = [],
+        array $replaceByClass = []
     ): string {
         $stmts = $this->finder->parseFile($filePath);
 
@@ -96,6 +102,7 @@ final class ClassCompiler
                 }
 
                 $this->assertParentExtensible($fqcn, $node, $classes, $filePath);
+                $this->methodModifier->apply($node, $replaceByClass[$fqcn] ?? [], $fqcn);
 
                 $virtual = self::virtualFqcn($fqcn);
                 $rename[spl_object_id($node)] = substr($virtual, strrpos($virtual, '\\') + 1);

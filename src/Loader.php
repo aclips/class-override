@@ -19,7 +19,7 @@ final class Loader
     /** @var array<string, string> */
     private array $valueToKey = [];
 
-    /** @var array<string, array{rename: list<string>, parents: array<string, string>}>|null */
+    /** @var array<string, array{rename: list<string>, parents: array<string, string>, replace: array<string, array<string, mixed>>}>|null */
     private ?array $pathConfigs = null;
 
     /** @var array<string, string> */
@@ -191,6 +191,10 @@ final class Loader
             $originalPath = $this->findSource($original, false);
             if ($originalPath !== null) {
                 $this->pathConfigs[$originalPath]['rename'][$original] = true;
+
+                if (isset($entry['replace'])) {
+                    $this->pathConfigs[$originalPath]['replace'][$original] = $entry['replace'];
+                }
             }
 
             $overridePath = $this->findSource($override, false);
@@ -202,6 +206,7 @@ final class Loader
         foreach ($this->pathConfigs as &$pathConfig) {
             $pathConfig['rename'] = array_keys($pathConfig['rename'] ?? []);
             $pathConfig['parents'] = $pathConfig['parents'] ?? [];
+            $pathConfig['replace'] = $pathConfig['replace'] ?? [];
         }
 
         unset($pathConfig);
@@ -228,7 +233,8 @@ final class Loader
             $code = $this->compiler->compile(
                 $path,
                 $pathConfig['rename'],
-                $pathConfig['parents']
+                $pathConfig['parents'],
+                $pathConfig['replace']
             );
             $generated = $this->writeGenerated($path, $code);
 

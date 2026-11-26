@@ -7,16 +7,22 @@ use Aclips\ClassOverride\Exception\OverrideException;
 use Aclips\ClassOverride\Loader;
 use Aclips\ClassOverride\Override;
 use Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\FinalMethodClass;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiA;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiB;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiSibling;
+use Aclips\ClassOverride\Tests\Fixtures\Original\PrivateClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\ReplaceableClass;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SameOriginal;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SameOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SecondClass;
 use Aclips\ClassOverride\Tests\Fixtures\Override\BasicOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\ExtraOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\FinalMethodOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\MultiAOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\MultiBOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\PrivateOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\ReplaceableOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\SecondOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride;
 use PHPUnit\Framework\TestCase;
@@ -35,19 +41,19 @@ final class LoaderTest extends TestCase
         }
     }
 
-    private function initWith(array $map): void
+    private function initWith(array $map, array $replace = []): void
     {
-        $entries = [];
+        $config = [];
         foreach ($map as $original => $override) {
-            $entries[] = sprintf(
-                '%s => [\'class\' => %s]',
-                var_export($original, true),
-                var_export($override, true)
-            );
+            $config[$original] = ['class' => $override];
+
+            if (isset($replace[$original])) {
+                $config[$original]['replace'] = $replace[$original];
+            }
         }
 
         $path = sys_get_temp_dir() . '/class-override-e2e-' . uniqid('', true) . '.php';
-        file_put_contents($path, '<?php return [' . implode(', ', $entries) . '];');
+        file_put_contents($path, '<?php return ' . var_export($config, true) . ';');
         $this->configFiles[] = $path;
 
         Override::init($path);
@@ -279,6 +285,71 @@ final class LoaderTest extends TestCase
 
         $this->assertInstanceOf(ExtraOverride::class, $object);
         $this->assertSame('extra-override', $object->extra());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testReplaceProtectedToPublicMakesMethodCallable(): void
+    {
+        $this->initWith(
+            [ReplaceableClass::class => ReplaceableOverride::class],
+            [ReplaceableClass::class => ['visibilityProbe' => ['visibility' => 'public']]]
+        );
+
+        $object = new ReplaceableClass();
+
+        $this->assertSame('orig', $object->visibilityProbe());
+        $this->assertSame('orig', $object->callProbe());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testReplacePrivateToPublicAllowsOverriding(): void
+    {
+        $this->initWith(
+            [PrivateClass::class => PrivateOverride::class],
+            [PrivateClass::class => ['hidden' => ['visibility' => 'public']]]
+        );
+
+        $this->assertSame('override-hidden', (new PrivateClass())->reveal());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testReplaceMissingMethodThrows(): void
+    {
+        $this->initWith(
+            [BasicClass::class => BasicOverride::class],
+            [BasicClass::class => ['noSuchMethod' => ['visibility' => 'public']]]
+        );
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('noSuchMethod');
+
+        new BasicClass();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testReplaceFinalMethodThrows(): void
+    {
+        $this->initWith(
+            [FinalMethodClass::class => FinalMethodOverride::class],
+            [FinalMethodClass::class => ['locked' => ['visibility' => 'protected']]]
+        );
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('final');
+
+        new FinalMethodClass();
     }
 
     /**

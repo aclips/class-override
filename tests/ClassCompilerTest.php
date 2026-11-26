@@ -255,4 +255,46 @@ final class ClassCompilerTest extends TestCase
 
         $this->compiler->compileOriginal($path, [$fqcn]);
     }
+
+    public function testCompileAppliesReplaceToMethods(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Target { protected function probe(): string { return 'x'; } }"
+        );
+        $fqcn = $ns . '\\Target';
+
+        $code = $this->compiler->compile(
+            $path,
+            [$fqcn],
+            [],
+            [$fqcn => ['probe' => ['visibility' => 'public']]]
+        );
+        $this->includeGenerated($code);
+
+        $virtual = ClassCompiler::virtualFqcn($fqcn);
+        $method = new \ReflectionMethod($virtual, 'probe');
+
+        $this->assertTrue($method->isPublic());
+        $this->assertSame('x', (new $virtual())->probe());
+    }
+
+    public function testCompileReplaceMissingMethodThrows(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Target { public function probe(): string { return 'x'; } }"
+        );
+        $fqcn = $ns . '\\Target';
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('absent');
+
+        $this->compiler->compile(
+            $path,
+            [$fqcn],
+            [],
+            [$fqcn => ['absent' => ['visibility' => 'public']]]
+        );
+    }
 }
