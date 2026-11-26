@@ -2,12 +2,15 @@
 
 namespace Aclips\ClassOverride\Tests;
 
+use Aclips\ClassOverride\Cache\FileCache;
 use Aclips\ClassOverride\Compiler\ClassCompiler;
 use Aclips\ClassOverride\Exception\OverrideException;
 use Aclips\ClassOverride\Loader;
 use Aclips\ClassOverride\Override;
 use Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\BaseClass;
 use Aclips\ClassOverride\Tests\Fixtures\Original\FinalMethodClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\HostClass;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiA;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiB;
 use Aclips\ClassOverride\Tests\Fixtures\Original\MultiSibling;
@@ -16,14 +19,21 @@ use Aclips\ClassOverride\Tests\Fixtures\Original\ReplaceableClass;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SameOriginal;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SameOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Original\SecondClass;
+use Aclips\ClassOverride\Tests\Fixtures\Original\SiblingBase;
+use Aclips\ClassOverride\Tests\Fixtures\Original\Throwing;
+use Aclips\ClassOverride\Tests\Fixtures\Override\BaseOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\BasicOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\ExtraOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\FinalMethodOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\HostHelper;
+use Aclips\ClassOverride\Tests\Fixtures\Override\HostOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\MultiAOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\MultiBOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\PrivateOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\ReplaceableOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\SecondOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\SiblingBaseOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Override\ThrowingOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride;
 use PHPUnit\Framework\TestCase;
 
@@ -390,9 +400,101 @@ final class LoaderTest extends TestCase
         }
     }
 
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSubclassInSameFileFailsWithClearError(): void
+    {
+        $this->initWith([SiblingBase::class => SiblingBaseOverride::class]);
+
+        try {
+            new SiblingBase();
+            $this->fail('Expected OverrideException was not thrown.');
+        } catch (OverrideException $e) {
+            $this->assertStringContainsString('SiblingChild', $e->getMessage());
+            $this->assertStringContainsString('separate file', $e->getMessage());
+        }
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('separate file');
+
+        new SiblingBase();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testHelperInOverrideFileLoadedBeforeOriginal(): void
+    {
+        $this->initWith([HostClass::class => HostOverride::class]);
+
+        $this->assertTrue(class_exists(HostHelper::class, true));
+        $this->assertSame('helper', (new HostHelper())->helperTag());
+
+        $object = new HostClass();
+
+        $this->assertInstanceOf(HostOverride::class, $object);
+        $this->assertSame('host', $object->tag());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testFailedGeneratedIncludeFailsClearlyOnRetry(): void
+    {
+        $this->initWith([Throwing::class => ThrowingOverride::class]);
+
+        try {
+            new Throwing();
+            $this->fail('Expected OverrideException was not thrown.');
+        } catch (OverrideException $e) {
+            $this->assertStringContainsString('failed to load', $e->getMessage());
+        }
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('failed to load');
+
+        new Throwing();
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testTwoOverridesInOneFileLoadViaDependency(): void
+    {
+        $this->initWith([
+            MultiA::class => \Aclips\ClassOverride\Tests\Fixtures\Override\CombinedAOverride::class,
+            MultiB::class => \Aclips\ClassOverride\Tests\Fixtures\Override\CombinedBOverride::class,
+        ]);
+
+        $this->assertSame('A-c', (new MultiA())->who());
+        $this->assertSame('B-c', (new MultiB())->who());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConfiguredDependencyLoadsRecursively(): void
+    {
+        $this->initWith([
+            BaseClass::class => BaseOverride::class,
+            BasicClass::class => BasicOverride::class,
+        ]);
+
+        $object = new BasicClass();
+
+        $this->assertSame('override:orig-hello', $object->hello());
+        $this->assertSame(1042, $object->baseValue());
+    }
+
     private function generatedCacheDirectory(): string
     {
-        return sys_get_temp_dir() . '/aclips-class-override';
+        return FileCache::defaultDirectory();
     }
 
     /** @return list<string> */

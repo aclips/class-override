@@ -306,6 +306,26 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
+    public function testInitTwiceWithSameConfigAfterLoadIsIdempotent(): void
+    {
+        $path = $this->writeConfig(
+            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\BasicClass"'
+            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\BasicOverride"]];'
+        );
+
+        Override::init($path);
+        new \Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass();
+        Override::init($path);
+
+        $this->assertTrue(
+            class_exists(\Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass::class, false)
+        );
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
     public function testInitRegistersLoaderAtFrontOfAutoloadQueue(): void
     {
         $path = $this->writeConfig(

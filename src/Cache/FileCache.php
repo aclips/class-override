@@ -14,7 +14,7 @@ final class FileCache
 
     public static function defaultDirectory(): string
     {
-        return sys_get_temp_dir() . '/aclips-class-override';
+        return sys_get_temp_dir() . '/aclips-class-override-' . (int) getmyuid();
     }
 
     /**
@@ -70,6 +70,8 @@ final class FileCache
         $file = $this->file($key);
 
         if (is_file($file)) {
+            $this->verifyOwnership($file);
+
             return $file;
         }
 
@@ -80,6 +82,15 @@ final class FileCache
         ) {
             throw new OverrideException(sprintf(
                 'Cannot create cache directory "%s".',
+                $this->directory
+            ));
+        }
+
+        $directoryOwner = fileowner($this->directory);
+
+        if ($directoryOwner === false || $directoryOwner !== getmyuid()) {
+            throw new OverrideException(sprintf(
+                'Cache directory "%s" is not owned by the current user.',
                 $this->directory
             ));
         }
@@ -110,6 +121,24 @@ final class FileCache
         }
 
         return $file;
+    }
+
+    /**
+     * Ensures the file exists and belongs to the current user before it is
+     * loaded. Generated files live in a shared temporary directory, so a file
+     * created by another user must never be required.
+     */
+    public function verifyOwnership(string $file): void
+    {
+        $owner = is_file($file) ? @fileowner($file) : false;
+
+        if ($owner === false || $owner !== getmyuid()) {
+            throw new OverrideException(sprintf(
+                'Cache file "%s" is missing or not owned by the current user '
+                . 'and will not be loaded.',
+                $file
+            ));
+        }
     }
 
     private static function parserVersion(): string

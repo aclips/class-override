@@ -2,3 +2,4 @@
 /.idea/
 /.superpowers/
 /vendor/
+/composer.lock

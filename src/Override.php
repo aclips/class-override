@@ -28,6 +28,8 @@ final class Override
             );
         }
 
+        self::assertTargetsNotDeclared($config, $configPath);
+
         self::$config = $config;
         self::$loader = new Loader($config);
 
@@ -66,7 +68,6 @@ final class Override
         }
 
         self::validateConfig($config, $configPath);
-        self::assertTargetsNotDeclared($config, $configPath);
 
         return $config;
     }

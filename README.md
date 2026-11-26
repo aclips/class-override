@@ -121,6 +121,9 @@ Behavior of `replace`:
 - method names are matched case-insensitively;
 - a missing method, an unknown key or an invalid visibility value throws an
   `OverrideException`;
+- only methods declared directly in the class are visible to `replace`:
+  methods coming from traits or parent classes cannot be changed, and the
+  error message says so;
 - changing visibility does not remove `final`: changing the visibility of a
   `final` method throws an `OverrideException`, because the method still
   cannot be overridden;
@@ -141,18 +144,34 @@ Behavior of `replace`:
 - Classes loaded with a direct `require` before initialization are not
   handled.
 - Method bodies cannot be replaced through configuration, only visibility.
+- A class that extends an overridden class must not be declared in the same
+  source file as the class it extends (including anonymous classes and
+  subclasses of the override class itself). Such a configuration throws an
+  `OverrideException` naming both classes; move the subclass to a separate
+  file. Chained overrides in separate files work as usual.
+- Classes that share a source file with a configured class are loaded from a
+  sanitized copy of that file, in which the configured classes are renamed.
+  This keeps the original declaration semantics and avoids redeclare errors.
 - Inside the overridden original class, `self::class` and `__CLASS__` return
   the internal virtual class name, not the original name. `static::` binds to
   your class, exactly as with normal inheritance. `new self()` creates an
-  instance of the virtual class.
+  instance of the virtual class. The same applies to `__METHOD__`: it returns
+  the virtual class name, and `__LINE__` refers to the generated file.
+  `__FILE__` and `__DIR__` are rewritten to the original source location and
+  keep their usual meaning.
 - Top-level executable code in an overridden source file must not trigger the
-  loading of a class that is declared later in the same file.
+  loading of a class that is declared later in the same file. If the
+  generated file fails during loading, the failure is reported once and the
+  file is not retried in the same process.
 - Requiring the override class file directly after initialization is not
   supported.
-- Generated files are cached in `sys_get_temp_dir()/aclips-class-override`.
-  The cache key includes the source path and content hash, the configured
-  class names and replace settings, and the versions of the compiler, PHP and
-  `nikic/php-parser`. Changing any of them regenerates the file.
+- Generated files are cached in
+  `sys_get_temp_dir()/aclips-class-override-<uid>`. The cache key includes
+  the source path and content hash, the configured class names and replace
+  settings, and the versions of the compiler, PHP and `nikic/php-parser`.
+  Changing any of them regenerates the file. Files and directory ownership
+  are verified before loading, because the temporary directory is shared.
+  Cached files are not garbage collected and may accumulate over time.
 
 ## Full minimal example
 

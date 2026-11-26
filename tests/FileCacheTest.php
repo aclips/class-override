@@ -69,7 +69,24 @@ final class FileCacheTest extends TestCase
         $default = FileCache::defaultDirectory();
 
         $this->assertStringStartsWith(sys_get_temp_dir(), $default);
-        $this->assertStringEndsWith('aclips-class-override', $default);
+        $this->assertStringContainsString('aclips-class-override', $default);
+        $this->assertStringEndsWith((string) (int) getmyuid(), $default);
+    }
+
+    public function testVerifyOwnershipAcceptsOwnFile(): void
+    {
+        $path = $this->cache->write('own', 'contents');
+
+        $this->cache->verifyOwnership($path);
+        $this->addToAssertionCount(1);
+    }
+
+    public function testVerifyOwnershipRejectsMissingFile(): void
+    {
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('owned');
+
+        $this->cache->verifyOwnership($this->directory . '/missing.php');
     }
 
     public function testKeyIsDeterministic(): void

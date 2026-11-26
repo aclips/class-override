@@ -122,11 +122,13 @@ final class ClassFinderTest extends TestCase
     {
         $path = $this->file('<?php namespace Vendor\Package; class Other {}');
 
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('Vendor\\Package\\Missing');
-        $this->expectExceptionMessage($path);
-
-        $this->finder->find($path, 'Vendor\\Package\\Missing');
+        try {
+            $this->finder->find($path, 'Vendor\\Package\\Missing');
+            $this->fail('Expected OverrideException was not thrown.');
+        } catch (OverrideException $e) {
+            $this->assertStringContainsString('Vendor\\Package\\Missing', $e->getMessage());
+            $this->assertStringContainsString($path, $e->getMessage());
+        }
     }
 
     public function testFailsWhenDeclarationIsAmbiguous(): void

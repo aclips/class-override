@@ -143,11 +143,14 @@ final class MethodModifierTest extends TestCase
     {
         $class = $this->parseClass('<?php class Target { public function probe() {} }');
 
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('noSuchMethod');
-        $this->expectExceptionMessage('Target');
-
-        $this->modifier->apply($class, ['noSuchMethod' => ['visibility' => 'public']], 'Target');
+        try {
+            $this->modifier->apply($class, ['noSuchMethod' => ['visibility' => 'public']], 'Target');
+            $this->fail('Expected OverrideException was not thrown.');
+        } catch (OverrideException $e) {
+            $this->assertStringContainsString('noSuchMethod', $e->getMessage());
+            $this->assertStringContainsString('Target', $e->getMessage());
+            $this->assertStringContainsString('traits', $e->getMessage());
+        }
     }
 
     public function testFinalMethodThrows(): void

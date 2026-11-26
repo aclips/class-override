@@ -5,6 +5,7 @@ namespace Aclips\ClassOverride\Compiler;
 use Aclips\ClassOverride\Exception\OverrideException;
 use PhpParser\Node;
 use PhpParser\Node\Stmt\Class_;
+use PhpParser\NodeFinder;
 use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\NodeVisitorAbstract;
@@ -13,6 +14,11 @@ use ReflectionClass;
 
 final class ClassCompiler
 {
+    /**
+     * Version of the generated-code logic. Bump it whenever a change alters
+     * the generated output for unchanged inputs, so the file cache stops
+     * reusing files produced by an older compiler.
+     */
     public const VERSION = '1';
 
     private const VIRTUAL_SUFFIX = '_acov_';
@@ -83,6 +89,7 @@ final class ClassCompiler
         $classes = $this->finder->collectClasses($stmts);
 
         $rename = [];
+        $renamedFqcns = [];
         $found = false;
 
         foreach ($renameFqcns as $fqcn) {
@@ -93,6 +100,7 @@ final class ClassCompiler
             }
 
             $found = true;
+            $renamedFqcns[] = $fqcn;
 
             foreach ($nodes as $node) {
                 if ($node->isFinal()) {
@@ -161,11 +169,102 @@ final class ClassCompiler
             ));
         }
 
+        $this->assertNoSubclassesOfRenamed($stmts, $renamedFqcns, $classes, $filePath);
+
         if ($rename !== []) {
             $stmts = $this->renameDeclarations($stmts, $rename);
         }
 
+        $stmts = $this->rewriteFileConstants($stmts, $filePath);
+
         return $this->printer->prettyPrintFile($stmts);
+    }
+
+    /**
+     * Rejects subclasses of a renamed class declared in the same file: their
+     * parent name would disappear while the include is in progress, which
+     * cannot be resolved without a fatal error.
+     *
+     * @param array<Node> $stmts
+     * @param list<string> $renamedFqcns
+     * @param array<string, list<Class_>> $classes
+     */
+    private function assertNoSubclassesOfRenamed(
+        array $stmts,
+        array $renamedFqcns,
+        array $classes,
+        string $filePath
+    ): void {
+        if ($renamedFqcns === []) {
+            return;
+        }
+
+        $renamed = array_flip($renamedFqcns);
+
+        $idToFqcn = [];
+        foreach ($classes as $fqcn => $nodes) {
+            foreach ($nodes as $node) {
+                $idToFqcn[spl_object_id($node)] = $fqcn;
+            }
+        }
+
+        $finder = new NodeFinder();
+
+        foreach ($finder->findInstanceOf($stmts, Class_::class) as $node) {
+            if ($node->extends === null || !isset($renamed[$node->extends->toString()])) {
+                continue;
+            }
+
+            $subject = $node->name !== null
+                ? ($idToFqcn[spl_object_id($node)] ?? $node->name->toString())
+                : 'An anonymous class';
+
+            throw new OverrideException(sprintf(
+                '%s in file "%s" extends overridden class "%s". '
+                . 'Subclasses of overridden classes must be declared in a separate file.',
+                $node->name !== null ? sprintf('Class "%s"', $subject) : $subject,
+                $filePath,
+                $node->extends->toString()
+            ));
+        }
+    }
+
+    /**
+     * Rewrites __FILE__ and __DIR__ to the original source location, because
+     * the generated file lives in the cache directory. __CLASS__, __METHOD__
+     * and __LINE__ are not rewritten and keep the documented limitations.
+     *
+     * @param array<Node> $stmts
+     * @return array<Node>
+     */
+    private function rewriteFileConstants(array $stmts, string $filePath): array
+    {
+        $sourcePath = realpath($filePath) ?: $filePath;
+        $sourceDir = dirname($sourcePath);
+
+        $visitor = new class ($sourcePath, $sourceDir) extends NodeVisitorAbstract {
+            public function __construct(private string $sourcePath, private string $sourceDir)
+            {
+            }
+
+            public function enterNode(Node $node)
+            {
+                if ($node instanceof Node\Scalar\MagicConst\File) {
+                    return new Node\Scalar\String_($this->sourcePath);
+                }
+
+                if ($node instanceof Node\Scalar\MagicConst\Dir) {
+                    return new Node\Scalar\String_($this->sourceDir);
+                }
+
+                return null;
+            }
+        };
+
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor($visitor);
+
+        return $traverser->traverse($stmts);
     }
 
     /**

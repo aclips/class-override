@@ -104,7 +104,8 @@ final class MethodModifier
 
         if ($matches === []) {
             throw new OverrideException(sprintf(
-                'Method "%s" not found in class "%s".',
+                'Method "%s" not found in class "%s". replace only changes methods declared '
+                . 'directly in the class; methods from traits or parent classes cannot be changed.',
                 $methodName,
                 $classFqcn
             ));

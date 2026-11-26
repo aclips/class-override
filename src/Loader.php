@@ -71,8 +71,28 @@ final class Loader
 
         $path = $this->findSource($class, false);
 
-        if ($path !== null && isset($this->pathConfigs[$path])) {
+        if ($path === null || !isset($this->pathConfigs[$path])) {
+            return;
+        }
+
+        $pathConfig = $this->pathConfigs[$path];
+
+        if ($pathConfig['parents'] !== []) {
+            foreach ($pathConfig['parents'] as $mappedOriginal) {
+                $this->overrideOriginal($mappedOriginal);
+                break;
+            }
+        } else {
             $this->ensureCombined($path);
+        }
+
+        if (!$this->isDeclared($class)) {
+            throw new OverrideException(sprintf(
+                'Class "%s" in file "%s" was not declared by the generated source; '
+                . 'it may be declared conditionally.',
+                $class,
+                $path
+            ));
         }
     }
 
@@ -121,6 +141,20 @@ final class Loader
                     $originalPath,
                     $original
                 ));
+            }
+
+            $overridePathConfig = $this->pathConfigs[$overridePath] ?? null;
+
+            if ($overridePathConfig !== null) {
+                foreach ($overridePathConfig['parents'] as $mappedOriginal) {
+                    $state = $this->classState[$mappedOriginal] ?? null;
+
+                    if ($mappedOriginal === $original || $state === 'loading' || $state === 'done') {
+                        continue;
+                    }
+
+                    $this->overrideOriginal($mappedOriginal);
+                }
             }
 
             $this->ensureCombined($overridePath);
@@ -233,11 +267,22 @@ final class Loader
 
     private function ensureCombined(string $path): void
     {
-        if (isset($this->generatedState[$path])) {
+        $state = $this->generatedState[$path] ?? null;
+
+        if ($state === 'failed') {
+            throw new OverrideException(sprintf(
+                'Generated class source for "%s" failed to load earlier in this process '
+                . 'and will not be retried.',
+                $path
+            ));
+        }
+
+        if ($state !== null) {
             return;
         }
 
         $this->generatedState[$path] = 'including';
+        $generated = null;
 
         try {
             $pathConfig = $this->pathConfigs[$path] ?? null;
@@ -272,12 +317,28 @@ final class Loader
                     $generated
                 ));
             }
-
-            require $generated;
         } catch (Throwable $e) {
             unset($this->generatedState[$path]);
 
             throw $e;
+        }
+
+        try {
+            $this->cache->verifyOwnership($generated);
+            require $generated;
+        } catch (Throwable $e) {
+            $this->generatedState[$path] = 'failed';
+
+            if ($e instanceof OverrideException) {
+                throw $e;
+            }
+
+            throw new OverrideException(sprintf(
+                'Generated class source "%s" for source file "%s" failed to load: %s',
+                $generated,
+                $path,
+                $e->getMessage()
+            ), 0, $e);
         }
 
         $this->generatedState[$path] = 'done';

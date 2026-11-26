@@ -298,4 +298,26 @@ final class ClassCompilerTest extends TestCase
             [$fqcn => ['absent' => ['visibility' => 'public']]]
         );
     }
+
+    public function testFileAndDirMagicConstantsPointToOriginalSource(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Target {"
+            . ' public function file(): string { return __FILE__; }'
+            . ' public function dir(): string { return __DIR__; }'
+            . ' public function method(): string { return __METHOD__; }'
+            . '}'
+        );
+        $fqcn = $ns . '\\Target';
+
+        $this->includeGenerated($this->compiler->compileOriginal($path, [$fqcn]));
+
+        $virtual = ClassCompiler::virtualFqcn($fqcn);
+        $object = new $virtual();
+
+        $this->assertSame(realpath($path), $object->file());
+        $this->assertSame(dirname(realpath($path)), $object->dir());
+        $this->assertSame($virtual . '::method', $object->method());
+    }
 }
