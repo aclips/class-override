@@ -39,6 +39,7 @@ final class ClassCompiler
     public static function virtualFqcn(string $fqcn): string
     {
         $suffix = self::VIRTUAL_SUFFIX . substr(hash('sha256', $fqcn), 0, 12);
+
         $position = strrpos($fqcn, '\\');
 
         if ($position === false) {
@@ -160,7 +161,12 @@ final class ClassCompiler
                 $this->methodModifier->apply($node, $replaceByClass[$fqcn] ?? [], $fqcn);
 
                 $virtual = self::virtualFqcn($fqcn);
-                $rename[spl_object_id($node)] = substr($virtual, strrpos($virtual, '\\') + 1);
+
+                $position = strrpos($virtual, '\\');
+
+                $rename[spl_object_id($node)] = $position === false
+                    ? $virtual
+                    : substr($virtual, $position + 1);
             }
         }
 
