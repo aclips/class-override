@@ -63,6 +63,51 @@ final class ClassCompiler
     }
 
     /**
+     * Finds the class in the file that extends the given parent. Used to
+     * discover the override class from its configured path, because the
+     * configuration no longer contains the override class name.
+     */
+    public function discoverChildClass(string $filePath, string $parentFqcn): string
+    {
+        $stmts = $this->finder->parseFile($filePath);
+
+        $traverser = new NodeTraverser();
+        $traverser->addVisitor(new NameResolver());
+        $stmts = $traverser->traverse($stmts);
+
+        $classes = $this->finder->collectClasses($stmts);
+
+        $candidates = [];
+
+        foreach ($classes as $fqcn => $nodes) {
+            foreach ($nodes as $node) {
+                if ($node->extends !== null && $node->extends->toString() === $parentFqcn) {
+                    $candidates[] = $fqcn;
+                }
+            }
+        }
+
+        if ($candidates === []) {
+            throw new OverrideException(sprintf(
+                'No class extending "%s" found in override file "%s".',
+                $parentFqcn,
+                $filePath
+            ));
+        }
+
+        if (count($candidates) > 1) {
+            throw new OverrideException(sprintf(
+                'More than one class extending "%s" found in override file "%s": %s.',
+                $parentFqcn,
+                $filePath,
+                implode(', ', $candidates)
+            ));
+        }
+
+        return $candidates[0];
+    }
+
+    /**
      * Generates PHP code for the source file. Classes listed in $renameFqcns
      * that are declared in the file are renamed to their virtual names and get
      * their "replace" visibility changes applied. Classes listed in

@@ -15,8 +15,9 @@ original implementation.
 - PHP `^8.1`
 - Composer
 - `nikic/php-parser` `^5.0` (installed automatically as a dependency)
-- Sources of the overridden classes must be resolvable through a registered
-  Composer `ClassLoader`
+- Readable source files for the original and override classes; the paths are
+  given in the configuration, so framework autoloaders (Bitrix, legacy
+  kernels) work without Composer class resolution
 - The library must be initialized before the first access to any overridden
   class
 
@@ -29,25 +30,48 @@ composer require aclips/class-override
 ## Configuration
 
 Configuration is a PHP file that returns an array. The key is the fully
-qualified name of the original class, `class` is the fully qualified name of
-your class, `replace` is an optional map of method visibility changes for the
-original class.
+qualified name of the original class. `original_class_path` is the path to
+the file declaring the original class, `override_class_path` is the path to
+the file declaring your class, `replace` is an optional map of method
+visibility changes for the original class.
 
 ```php
 <?php
 
 return [
     \Vendor\Package\SomeClass::class => [
-        'class' => \App\Override\SomeClass::class,
+        'original_class_path' => __DIR__ . '/../vendor/vendor/package/src/SomeClass.php',
+        'override_class_path' => __DIR__ . '/../src/Override/SomeClass.php',
     ],
 
     \Vendor\Package\AnotherClass::class => [
-        'class' => \App\Override\AnotherClass::class,
+        'original_class_path' => __DIR__ . '/../vendor/vendor/package/src/AnotherClass.php',
+        'override_class_path' => __DIR__ . '/../src/Override/AnotherClass.php',
         'replace' => [
             'someMethod' => [
                 'visibility' => 'public',
             ],
         ],
+    ],
+];
+```
+
+The override class is discovered from `override_class_path`: the file must
+contain exactly one class extending the original class. Both paths are
+validated during `init()`, together with the presence of the original class
+in its file.
+
+A framework class that is not registered with Composer can be overridden the
+same way:
+
+```php
+<?php
+
+return [
+    \CCrmDeal::class => [
+        'original_class_path' => __DIR__ . '/../../bitrix/modules/crm/classes/mysql/crm_deal.php',
+        'override_class_path' => __DIR__ . '/../../local/override/crm_deal.php',
+        'replace' => [],
     ],
 ];
 ```
@@ -89,8 +113,10 @@ require_once __DIR__ . '/vendor/autoload.php';
 
 PHP cannot replace a class that is already declared, so initialization after
 the original class has been loaded throws an `OverrideException`. The same
-applies when the original or override class is already declared at the moment
-of `init()`. Initialize first, then use the classes.
+applies when the original class is already declared at the moment of
+`init()`. `init()` also validates the configured paths: the original class
+must be found in `original_class_path`, and `override_class_path` must
+contain a class extending it. Initialize first, then use the classes.
 
 Calling `init()` twice with the same configuration is a no-op. Calling it
 again with a different configuration throws an `OverrideException`.
@@ -106,7 +132,8 @@ useful when you need to call or override a method that is `protected` or
 
 return [
     \Vendor\Package\SomeClass::class => [
-        'class' => \App\Override\SomeClass::class,
+        'original_class_path' => __DIR__ . '/../vendor/vendor/package/src/SomeClass.php',
+        'override_class_path' => __DIR__ . '/../src/Override/SomeClass.php',
         'replace' => [
             'someMethod' => [
                 'visibility' => 'public',
@@ -137,10 +164,15 @@ Behavior of `replace`:
 - `final` classes and `final` methods cannot be overridden.
 - Interfaces, traits and enums cannot be overridden.
 - Classes provided by PHP extensions cannot be overridden.
-- Sources are located only through Composer `ClassLoader` instances
-  registered in `spl_autoload_functions()`. Arbitrary autoloaders without a
-  path lookup API are not supported. Several Composer loaders are supported:
-  the first one that resolves the class wins.
+- The configured source paths are used as given: no Composer class resolution
+  is needed for the overridden classes themselves. Composer `ClassLoader`
+  instances registered in `spl_autoload_functions()` are used only to
+  intercept other classes that share a source file with a configured class.
+  Without such a loader (framework autoloaders), those sibling classes must
+  be loaded before initialization or live in separate files.
+- The override class is discovered by parsing `override_class_path`: exactly
+  one class in that file must extend the original class, otherwise `init()`
+  throws an `OverrideException`.
 - Classes loaded with a direct `require` before initialization are not
   handled.
 - Method bodies cannot be replaced through configuration, only visibility.
@@ -211,7 +243,8 @@ project/
 
 return [
     \Vendor\Package\SomeClass::class => [
-        'class' => \App\Override\SomeClass::class,
+        'original_class_path' => __DIR__ . '/../vendor/vendor/package/src/SomeClass.php',
+        'override_class_path' => __DIR__ . '/../src/Override/SomeClass.php',
     ],
 ];
 ```

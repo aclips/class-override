@@ -5,7 +5,8 @@ namespace Aclips\ClassOverride\Tests;
 use Aclips\ClassOverride\Exception\OverrideException;
 use Aclips\ClassOverride\Loader;
 use Aclips\ClassOverride\Override;
-use Aclips\ClassOverride\Tests\Fixtures\Override\WrongParentOverride;
+use Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass;
+use Aclips\ClassOverride\Tests\Fixtures\Override\BasicOverride;
 use PHPUnit\Framework\TestCase;
 
 final class OverrideTest extends TestCase
@@ -20,12 +21,33 @@ final class OverrideTest extends TestCase
         }
     }
 
-    private function writeConfig(string $contents): string
+    private function writeConfig(array $config): string
     {
         $this->configPath = sys_get_temp_dir() . '/class-override-config-' . uniqid('', true) . '.php';
-        file_put_contents($this->configPath, $contents);
+        file_put_contents($this->configPath, '<?php return ' . var_export($config, true) . ';');
 
         return $this->configPath;
+    }
+
+    private function originalPath(): string
+    {
+        return __DIR__ . '/Fixtures/Original/BasicClass.php';
+    }
+
+    private function overridePath(): string
+    {
+        return __DIR__ . '/Fixtures/Override/BasicOverride.php';
+    }
+
+    private function validEntry(array $overrides = []): array
+    {
+        return array_merge(
+            [
+                'original_class_path' => $this->originalPath(),
+                'override_class_path' => $this->overridePath(),
+            ],
+            $overrides
+        );
     }
 
     /**
@@ -48,16 +70,16 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsWhenConfigFileUnreadable(): void
     {
-        $path = $this->writeConfig('<?php return [];');
-        chmod($path, 0000);
-        if (is_readable($path)) {
+        $this->writeConfig([]);
+        chmod($this->configPath, 0000);
+        if (is_readable($this->configPath)) {
             $this->markTestSkipped('File permissions are not enforced for the current user.');
         }
 
         $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage($path);
+        $this->expectExceptionMessage($this->configPath);
 
-        Override::init($path);
+        Override::init($this->configPath);
     }
 
     /**
@@ -66,7 +88,9 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsWhenConfigDoesNotReturnArray(): void
     {
-        $path = $this->writeConfig('<?php return "not-an-array";');
+        $path = sys_get_temp_dir() . '/class-override-config-' . uniqid('', true) . '.php';
+        $this->configPath = $path;
+        file_put_contents($path, '<?php return "not-an-array";');
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('must return an array');
@@ -80,7 +104,9 @@ final class OverrideTest extends TestCase
      */
     public function testInitWrapsExceptionThrownByConfigFile(): void
     {
-        $path = $this->writeConfig('<?php throw new \RuntimeException("boom");');
+        $path = sys_get_temp_dir() . '/class-override-config-' . uniqid('', true) . '.php';
+        $this->configPath = $path;
+        file_put_contents($path, '<?php throw new \RuntimeException("boom");');
 
         try {
             Override::init($path);
@@ -97,7 +123,7 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsWhenEntryIsNotArray(): void
     {
-        $path = $this->writeConfig('<?php return ["Vendor\\Package\\Target" => "App\\Override\\Target"];');
+        $path = $this->writeConfig(['Vendor\\Package\\Target' => 'some/file.php']);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('must be an array');
@@ -111,7 +137,7 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsWhenEntryKeyIsNotClassName(): void
     {
-        $path = $this->writeConfig('<?php return ["not a class" => ["class" => "App\\Override\\Target"]];');
+        $path = $this->writeConfig(['not a class' => $this->validEntry()]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('fully qualified class name');
@@ -123,12 +149,12 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testInitFailsWhenClassKeyMissing(): void
+    public function testInitFailsWhenEntryKeyIsNumeric(): void
     {
-        $path = $this->writeConfig('<?php return ["Vendor\\Package\\Target" => []];');
+        $path = $this->writeConfig([0 => $this->validEntry()]);
 
         $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage("'class'");
+        $this->expectExceptionMessage('fully qualified class name');
 
         Override::init($path);
     }
@@ -137,12 +163,115 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testInitFailsWhenClassNameInvalid(): void
+    public function testInitFailsWhenOriginalClassPathMissing(): void
     {
-        $path = $this->writeConfig('<?php return ["Vendor\\Package\\Target" => ["class" => "Bad Class"]];');
+        $path = $this->writeConfig([
+            BasicClass::class => ['override_class_path' => $this->overridePath()],
+        ]);
 
         $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('Invalid class name');
+        $this->expectExceptionMessage("'original_class_path'");
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOverrideClassPathMissing(): void
+    {
+        $path = $this->writeConfig([
+            BasicClass::class => ['original_class_path' => $this->originalPath()],
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage("'override_class_path'");
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOriginalClassPathNotString(): void
+    {
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry(['original_class_path' => 42]),
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('original_class_path');
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOriginalClassPathDoesNotExist(): void
+    {
+        $missing = sys_get_temp_dir() . '/class-override-missing-source-' . uniqid('', true) . '.php';
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry(['original_class_path' => $missing]),
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage($missing);
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOverrideClassPathDoesNotExist(): void
+    {
+        $missing = sys_get_temp_dir() . '/class-override-missing-override-' . uniqid('', true) . '.php';
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry(['override_class_path' => $missing]),
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage($missing);
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOriginalClassNotFoundInFile(): void
+    {
+        $path = $this->writeConfig([
+            'Vendor\\Package\\Missing' => $this->validEntry(),
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('Vendor\\Package\\Missing');
+
+        Override::init($path);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOverrideFileHasNoExtendingClass(): void
+    {
+        $path = $this->writeConfig([
+            'Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\SecondClass' => [
+                'original_class_path' => __DIR__ . '/Fixtures/Original/SecondClass.php',
+                'override_class_path' => __DIR__ . '/Fixtures/Override/WrongParentOverride.php',
+            ],
+        ]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('No class extending');
 
         Override::init($path);
     }
@@ -153,9 +282,9 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsOnUnknownEntryKey(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target", "extra" => 1]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry(['extra' => 1]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage("Unknown key 'extra'");
@@ -169,10 +298,11 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsOnInvalidMethodNameInReplace(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
-            . ' "replace" => ["bad method" => ["visibility" => "public"]]]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry([
+                'replace' => ['bad method' => ['visibility' => 'public']],
+            ]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('method name');
@@ -186,10 +316,11 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsWhenReplaceEntryIsNotArray(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
-            . ' "replace" => ["someMethod" => "public"]]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry([
+                'replace' => ['someMethod' => 'public'],
+            ]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('must be an array');
@@ -203,10 +334,11 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsOnUnknownReplaceKey(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
-            . ' "replace" => ["someMethod" => ["visibility" => "public", "extra" => 1]]]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry([
+                'replace' => ['someMethod' => ['visibility' => 'public', 'extra' => 1]],
+            ]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage("Unknown key 'extra'");
@@ -220,10 +352,11 @@ final class OverrideTest extends TestCase
      */
     public function testInitFailsOnInvalidVisibility(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
-            . ' "replace" => ["someMethod" => ["visibility" => "internal"]]]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry([
+                'replace' => ['someMethod' => ['visibility' => 'internal']],
+            ]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage('visibility');
@@ -235,26 +368,13 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testInitFailsWhenEntryKeyIsNumeric(): void
-    {
-        $path = $this->writeConfig('<?php return [0 => ["class" => "App\\Override\\Target"]];');
-
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('fully qualified class name');
-
-        Override::init($path);
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
     public function testInitFailsWhenVisibilityMissing(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target",'
-            . ' "replace" => ["someMethod" => []]]];'
-        );
+        $path = $this->writeConfig([
+            BasicClass::class => $this->validEntry([
+                'replace' => ['someMethod' => []],
+            ]),
+        ]);
 
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage("'visibility'");
@@ -266,71 +386,9 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testInitFailsWhenOriginalAlreadyDeclared(): void
-    {
-        require_once __DIR__ . '/Fixtures/Original/BasicClass.php';
-        $this->assertTrue(class_exists(\Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass::class, false));
-
-        $path = $this->writeConfig(
-            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\BasicClass"'
-            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\BasicOverride"]];'
-        );
-
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('already declared');
-
-        Override::init($path);
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testInitFailsWhenOverrideAlreadyDeclared(): void
-    {
-        require_once __DIR__ . '/Fixtures/Override/WrongParentOverride.php';
-        $this->assertTrue(class_exists(WrongParentOverride::class, false));
-
-        $path = $this->writeConfig(
-            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\SecondClass"'
-            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\WrongParentOverride"]];'
-        );
-
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('WrongParentOverride');
-
-        Override::init($path);
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testInitTwiceWithSameConfigAfterLoadIsIdempotent(): void
-    {
-        $path = $this->writeConfig(
-            '<?php return ["Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\BasicClass"'
-            . ' => ["class" => "Aclips\\ClassOverride\\Tests\\Fixtures\\Override\\BasicOverride"]];'
-        );
-
-        Override::init($path);
-        new \Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass();
-        Override::init($path);
-
-        $this->assertTrue(
-            class_exists(\Aclips\ClassOverride\Tests\Fixtures\Original\BasicClass::class, false)
-        );
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
     public function testInitRegistersLoaderAtFrontOfAutoloadQueue(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target"]];'
-        );
+        $path = $this->writeConfig([BasicClass::class => $this->validEntry()]);
 
         Override::init($path);
 
@@ -346,14 +404,12 @@ final class OverrideTest extends TestCase
      */
     public function testInitDoesNotDeclareTargetClasses(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target"]];'
-        );
+        $path = $this->writeConfig([BasicClass::class => $this->validEntry()]);
 
         Override::init($path);
 
-        $this->assertFalse(class_exists('Vendor\\Package\\Target', false));
-        $this->assertFalse(class_exists('App\\Override\\Target', false));
+        $this->assertFalse(class_exists(BasicClass::class, false));
+        $this->assertFalse(class_exists(BasicOverride::class, false));
     }
 
     /**
@@ -362,9 +418,7 @@ final class OverrideTest extends TestCase
      */
     public function testInitTwiceWithSameConfigIsIdempotent(): void
     {
-        $path = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target"]];'
-        );
+        $path = $this->writeConfig([BasicClass::class => $this->validEntry()]);
 
         Override::init($path);
         $count = count(spl_autoload_functions());
@@ -377,18 +431,36 @@ final class OverrideTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
+    public function testInitTwiceWithSameConfigAfterLoadIsIdempotent(): void
+    {
+        $path = $this->writeConfig([BasicClass::class => $this->validEntry()]);
+
+        Override::init($path);
+        new BasicClass();
+        Override::init($path);
+
+        $this->assertTrue(class_exists(BasicClass::class, false));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
     public function testInitTwiceWithDifferentConfigThrows(): void
     {
-        $path1 = $this->writeConfig(
-            '<?php return ["Vendor\\Package\\Target" => ["class" => "App\\Override\\Target"]];'
-        );
+        $path1 = $this->writeConfig([BasicClass::class => $this->validEntry()]);
         Override::init($path1);
 
         $path2 = sys_get_temp_dir() . '/class-override-config-' . uniqid('', true) . '.php';
-        file_put_contents(
-            $path2,
-            '<?php return ["Vendor\\Package\\Other" => ["class" => "App\\Override\\Other"]];'
-        );
+        file_put_contents($path2, '<?php return ' . var_export(
+            [
+                'Aclips\\ClassOverride\\Tests\\Fixtures\\Original\\SecondClass' => [
+                    'original_class_path' => __DIR__ . '/Fixtures/Original/SecondClass.php',
+                    'override_class_path' => __DIR__ . '/Fixtures/Override/SecondOverride.php',
+                ],
+            ],
+            true
+        ) . ';');
 
         try {
             Override::init($path2);
@@ -397,5 +469,22 @@ final class OverrideTest extends TestCase
             unlink($path2);
             $this->assertStringContainsString('different configuration', $e->getMessage());
         }
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testInitFailsWhenOriginalAlreadyDeclared(): void
+    {
+        require_once __DIR__ . '/Fixtures/Original/BasicClass.php';
+        $this->assertTrue(class_exists(BasicClass::class, false));
+
+        $path = $this->writeConfig([BasicClass::class => $this->validEntry()]);
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('already declared');
+
+        Override::init($path);
     }
 }

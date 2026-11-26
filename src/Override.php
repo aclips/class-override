@@ -9,7 +9,13 @@ final class Override
 {
     private const VISIBILITIES = ['public', 'protected', 'private'];
 
-    /** @var array<string, array{class: string, replace?: array<string, array<string, mixed>>}>|null */
+    /**
+     * @var array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }>|null
+     */
     private static ?array $config = null;
 
     private static ?Loader $loader = null;
@@ -29,6 +35,7 @@ final class Override
         }
 
         self::assertTargetsNotDeclared($config, $configPath);
+        self::assertSourcesValid($config);
 
         self::$config = $config;
         self::$loader = new Loader($config);
@@ -37,7 +44,11 @@ final class Override
     }
 
     /**
-     * @return array<string, array{class: string, replace?: array<string, array<string, mixed>>}>
+     * @return array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }>
      */
     private static function readConfig(string $configPath): array
     {
@@ -73,45 +84,69 @@ final class Override
     }
 
     /**
-     * @param array<string, array{class: string, replace?: array<string, array<string, mixed>>}> $config
+     * @param array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }> $config
      */
     private static function assertTargetsNotDeclared(array $config, string $configPath): void
     {
-        foreach ($config as $original => $entry) {
-            foreach ([$original, $entry['class']] as $name) {
-                if (class_exists($name, false)) {
-                    throw new OverrideException(sprintf(
-                        'Cannot initialize ClassOverride: class "%s" is already declared '
-                        . '(config "%s"). Initialize ClassOverride before the class is loaded.',
-                        $name,
-                        $configPath
-                    ));
-                }
-
-                if (interface_exists($name, false)) {
-                    throw new OverrideException(sprintf(
-                        'Cannot initialize ClassOverride: "%s" is already declared as an interface (config "%s").',
-                        $name,
-                        $configPath
-                    ));
-                }
-
-                if (trait_exists($name, false)) {
-                    throw new OverrideException(sprintf(
-                        'Cannot initialize ClassOverride: "%s" is already declared as a trait (config "%s").',
-                        $name,
-                        $configPath
-                    ));
-                }
-
-                if (enum_exists($name, false)) {
-                    throw new OverrideException(sprintf(
-                        'Cannot initialize ClassOverride: "%s" is already declared as an enum (config "%s").',
-                        $name,
-                        $configPath
-                    ));
-                }
+        foreach (array_keys($config) as $original) {
+            if (class_exists($original, false)) {
+                throw new OverrideException(sprintf(
+                    'Cannot initialize ClassOverride: class "%s" is already declared '
+                    . '(config "%s"). Initialize ClassOverride before the class is loaded.',
+                    $original,
+                    $configPath
+                ));
             }
+
+            if (interface_exists($original, false)) {
+                throw new OverrideException(sprintf(
+                    'Cannot initialize ClassOverride: "%s" is already declared as an interface (config "%s").',
+                    $original,
+                    $configPath
+                ));
+            }
+
+            if (trait_exists($original, false)) {
+                throw new OverrideException(sprintf(
+                    'Cannot initialize ClassOverride: "%s" is already declared as a trait (config "%s").',
+                    $original,
+                    $configPath
+                ));
+            }
+
+            if (enum_exists($original, false)) {
+                throw new OverrideException(sprintf(
+                    'Cannot initialize ClassOverride: "%s" is already declared as an enum (config "%s").',
+                    $original,
+                    $configPath
+                ));
+            }
+        }
+    }
+
+    /**
+     * Verifies that every configured source file contains the original class
+     * and a class extending it, so configuration errors surface at
+     * initialization instead of the first load.
+     *
+     * @param array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }> $config
+     */
+    private static function assertSourcesValid(array $config): void
+    {
+        $finder = new Compiler\ClassFinder();
+        $compiler = new Compiler\ClassCompiler($finder);
+
+        foreach ($config as $original => $entry) {
+            $finder->find($entry['original_class_path'], $original);
+            $compiler->discoverChildClass($entry['override_class_path'], $original);
         }
     }
 
@@ -148,7 +183,7 @@ final class Override
             }
 
             foreach ($entry as $key => $value) {
-                if ($key !== 'class' && $key !== 'replace') {
+                if ($key !== 'original_class_path' && $key !== 'override_class_path' && $key !== 'replace') {
                     throw new OverrideException(sprintf(
                         'Unknown key %s in override config entry for "%s": %s',
                         is_string($key) ? "'$key'" : var_export($key, true),
@@ -158,21 +193,17 @@ final class Override
                 }
             }
 
-            if (!array_key_exists('class', $entry)) {
-                throw new OverrideException(sprintf(
-                    'Override config entry for "%s" is missing required key \'class\': %s',
-                    $original,
-                    $configPath
-                ));
-            }
+            foreach (['original_class_path', 'override_class_path'] as $pathKey) {
+                if (!array_key_exists($pathKey, $entry)) {
+                    throw new OverrideException(sprintf(
+                        'Override config entry for "%s" is missing required key \'%s\': %s',
+                        $original,
+                        $pathKey,
+                        $configPath
+                    ));
+                }
 
-            if (!is_string($entry['class']) || !self::isValidClassName($entry['class'])) {
-                throw new OverrideException(sprintf(
-                    'Invalid class name in override config entry for "%s": %s: %s',
-                    $original,
-                    is_string($entry['class']) ? "\"{$entry['class']}\"" : get_debug_type($entry['class']),
-                    $configPath
-                ));
+                self::assertSourcePath($entry[$pathKey], $pathKey, $original, $configPath);
             }
 
             if (!array_key_exists('replace', $entry)) {
@@ -180,6 +211,33 @@ final class Override
             }
 
             self::validateReplace($entry['replace'], $original, $configPath);
+        }
+    }
+
+    private static function assertSourcePath(
+        mixed $path,
+        string $pathKey,
+        string $original,
+        string $configPath
+    ): void {
+        if (!is_string($path) || $path === '') {
+            throw new OverrideException(sprintf(
+                'Key "%s" in override config entry for "%s" must be a non-empty string path, got %s: %s',
+                $pathKey,
+                $original,
+                get_debug_type($path),
+                $configPath
+            ));
+        }
+
+        if (!is_file($path) || !is_readable($path)) {
+            throw new OverrideException(sprintf(
+                'Key "%s" in override config entry for "%s" must point to a readable file: %s (config "%s")',
+                $pathKey,
+                $original,
+                $path,
+                $configPath
+            ));
         }
     }
 

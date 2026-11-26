@@ -17,14 +17,26 @@ final class Loader
 
     private FileCache $cache;
 
-    /** @var array<string, array{class: string, replace?: array<string, array<string, mixed>>}> */
+    /**
+     * @var array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }>
+     */
     private array $config;
 
-    /** @var array<string, string> */
-    private array $valueToKey = [];
+    /** @var array<string, array{0: string, 1: string}> original FQCN => [original path, override path] */
+    private array $pathInfos = [];
 
     /** @var array<string, array{rename: list<string>, parents: array<string, string>, replace: array<string, array<string, mixed>>}>|null */
     private ?array $pathConfigs = null;
+
+    /** @var array<string, list<string>> override file path => original FQCNs using it */
+    private array $overridePathToOriginals = [];
+
+    /** @var array<string, string> original FQCN => discovered override FQCN */
+    private array $discovered = [];
 
     /** @var array<string, string> */
     private array $classState = [];
@@ -33,7 +45,11 @@ final class Loader
     private array $generatedState = [];
 
     /**
-     * @param array<string, array{class: string, replace?: array<string, array<string, mixed>>}> $config
+     * @param array<string, array{
+     *     original_class_path: string,
+     *     override_class_path: string,
+     *     replace?: array<string, array<string, mixed>>
+     * }> $config
      */
     public function __construct(array $config)
     {
@@ -41,10 +57,6 @@ final class Loader
         $this->finder = new ClassFinder();
         $this->compiler = new ClassCompiler($this->finder);
         $this->cache = new FileCache(FileCache::defaultDirectory());
-
-        foreach ($config as $original => $entry) {
-            $this->valueToKey[$entry['class']] = $original;
-        }
     }
 
     public function load(string $class): void
@@ -54,7 +66,7 @@ final class Loader
         }
 
         if ($this->pathConfigs === null) {
-            $this->buildFileMap();
+            $this->buildPaths();
         }
 
         if (isset($this->config[$class])) {
@@ -63,27 +75,21 @@ final class Loader
             return;
         }
 
-        if (isset($this->valueToKey[$class])) {
-            $this->overrideOriginal($this->valueToKey[$class]);
+        $path = $this->findSource($class);
 
+        if ($path === null) {
             return;
         }
 
-        $path = $this->findSource($class, false);
-
-        if ($path === null || !isset($this->pathConfigs[$path])) {
-            return;
-        }
-
-        $pathConfig = $this->pathConfigs[$path];
-
-        if ($pathConfig['parents'] !== []) {
-            foreach ($pathConfig['parents'] as $mappedOriginal) {
+        if (isset($this->overridePathToOriginals[$path])) {
+            foreach ($this->overridePathToOriginals[$path] as $mappedOriginal) {
                 $this->overrideOriginal($mappedOriginal);
                 break;
             }
-        } else {
+        } elseif (isset($this->pathConfigs[$path])) {
             $this->ensureCombined($path);
+        } else {
+            return;
         }
 
         if (!$this->isDeclared($class)) {
@@ -113,18 +119,8 @@ final class Loader
 
         $this->assertNotDeclared($original);
 
-        $override = $this->config[$original]['class'];
-
-        if ($this->isDeclared($override)) {
-            throw new OverrideException(sprintf(
-                'Cannot override class "%s": override class "%s" is already declared.',
-                $original,
-                $override
-            ));
-        }
-
-        $originalPath = $this->findSource($original, true);
-        $overridePath = $this->findSource($override, true);
+        [$originalPath, $overridePath] = $this->pathInfos[$original];
+        $override = $this->discoverOverrideClass($original);
 
         $this->classState[$original] = 'loading';
 
@@ -143,18 +139,18 @@ final class Loader
                 ));
             }
 
-            $overridePathConfig = $this->pathConfigs[$overridePath] ?? null;
+            foreach ($this->overridePathToOriginals[$overridePath] ?? [] as $mappedOriginal) {
+                $mappedState = $this->classState[$mappedOriginal] ?? null;
 
-            if ($overridePathConfig !== null) {
-                foreach ($overridePathConfig['parents'] as $mappedOriginal) {
-                    $state = $this->classState[$mappedOriginal] ?? null;
-
-                    if ($mappedOriginal === $original || $state === 'loading' || $state === 'done') {
-                        continue;
-                    }
-
-                    $this->overrideOriginal($mappedOriginal);
+                if (
+                    $mappedOriginal === $original
+                    || $mappedState === 'loading'
+                    || $mappedState === 'done'
+                ) {
+                    continue;
                 }
+
+                $this->overrideOriginal($mappedOriginal);
             }
 
             $this->ensureCombined($overridePath);
@@ -181,6 +177,20 @@ final class Loader
         }
 
         $this->classState[$original] = 'done';
+    }
+
+    private function discoverOverrideClass(string $original): string
+    {
+        if (!isset($this->discovered[$original])) {
+            [, $overridePath] = $this->pathInfos[$original];
+
+            $this->discovered[$original] = $this->compiler->discoverChildClass(
+                $overridePath,
+                $original
+            );
+        }
+
+        return $this->discovered[$original];
     }
 
     private function assertNotDeclared(string $name): void
@@ -223,28 +233,28 @@ final class Loader
             || enum_exists($name, false);
     }
 
-    private function buildFileMap(): void
+    private function buildPaths(): void
     {
         $this->pathConfigs = [];
+        $this->overridePathToOriginals = [];
 
         foreach ($this->config as $original => $entry) {
-            $override = $entry['class'];
+            $originalPath = realpath($entry['original_class_path'])
+                ?: $entry['original_class_path'];
+            $overridePath = realpath($entry['override_class_path'])
+                ?: $entry['override_class_path'];
 
-            $originalPath = $this->findSource($original, false);
-            if ($originalPath !== null) {
-                $this->registerPath($originalPath);
-                $this->pathConfigs[$originalPath]['rename'][$original] = true;
+            $this->pathInfos[$original] = [$originalPath, $overridePath];
 
-                if (isset($entry['replace'])) {
-                    $this->pathConfigs[$originalPath]['replace'][$original] = $entry['replace'];
-                }
+            $this->registerPath($originalPath);
+            $this->pathConfigs[$originalPath]['rename'][$original] = true;
+
+            if (isset($entry['replace'])) {
+                $this->pathConfigs[$originalPath]['replace'][$original] = $entry['replace'];
             }
 
-            $overridePath = $this->findSource($override, false);
-            if ($overridePath !== null) {
-                $this->registerPath($overridePath);
-                $this->pathConfigs[$overridePath]['parents'][$override] = $original;
-            }
+            $this->registerPath($overridePath);
+            $this->overridePathToOriginals[$overridePath][] = $original;
         }
 
         foreach ($this->pathConfigs as &$pathConfig) {
@@ -263,6 +273,20 @@ final class Loader
                 'replace' => [],
             ];
         }
+    }
+
+    /**
+     * @return array<string, string> override child FQCN => original FQCN
+     */
+    private function parentsForPath(string $path): array
+    {
+        $parents = [];
+
+        foreach ($this->overridePathToOriginals[$path] ?? [] as $original) {
+            $parents[$this->discoverOverrideClass($original)] = $original;
+        }
+
+        return $parents;
     }
 
     private function ensureCombined(string $path): void
@@ -294,9 +318,11 @@ final class Loader
                 ));
             }
 
+            $parents = $this->parentsForPath($path);
+
             $key = $this->cache->sourceKey($path, [
                 'rename' => $pathConfig['rename'],
-                'parents' => $pathConfig['parents'],
+                'parents' => $parents,
                 'replace' => $pathConfig['replace'],
             ]);
             $generated = $this->cache->file($key);
@@ -305,7 +331,7 @@ final class Loader
                 $code = $this->compiler->compile(
                     $path,
                     $pathConfig['rename'],
-                    $pathConfig['parents'],
+                    $parents,
                     $pathConfig['replace']
                 );
                 $generated = $this->cache->write($key, $code);
@@ -344,33 +370,23 @@ final class Loader
         $this->generatedState[$path] = 'done';
     }
 
-    private function findSource(string $class, bool $required): ?string
+    /**
+     * Resolves the source file of a class through the registered Composer
+     * loaders, if any. Returns null when no loader can resolve the class or
+     * when no Composer loader is registered at all; configured classes do not
+     * depend on this lookup, because their paths come from the configuration.
+     */
+    private function findSource(string $class): ?string
     {
-        $loaders = $this->composerLoaders();
-
-        foreach ($loaders as $loader) {
+        foreach ($this->composerLoaders() as $loader) {
             $file = $loader->findFile($class);
 
             if ($file !== false) {
-                return $file;
+                return realpath($file) ?: $file;
             }
         }
 
-        if (!$required) {
-            return null;
-        }
-
-        if ($loaders === []) {
-            throw new OverrideException(sprintf(
-                'Cannot load class "%s": no Composer ClassLoader is registered in spl_autoload_functions().',
-                $class
-            ));
-        }
-
-        throw new OverrideException(sprintf(
-            'Cannot locate the source file for class "%s": no registered Composer ClassLoader could resolve it.',
-            $class
-        ));
+        return null;
     }
 
     /**

@@ -23,7 +23,6 @@ use Aclips\ClassOverride\Tests\Fixtures\Original\SiblingBase;
 use Aclips\ClassOverride\Tests\Fixtures\Original\Throwing;
 use Aclips\ClassOverride\Tests\Fixtures\Override\BaseOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\BasicOverride;
-use Aclips\ClassOverride\Tests\Fixtures\Override\ExtraOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\FinalMethodOverride;
 use Aclips\ClassOverride\Tests\Fixtures\Override\HostHelper;
 use Aclips\ClassOverride\Tests\Fixtures\Override\HostOverride;
@@ -52,18 +51,33 @@ final class LoaderTest extends TestCase
     }
 
     /**
-     * @param array<string, string> $map original FQCN => override FQCN
+     * @param array<string, string|array{0: string, 1: string}> $map
+     *   original FQCN => override FQCN (fixture paths are derived), or a pair
+     *   [original path, override path] for sources outside the fixtures
      * @param array<string, array<string, mixed>> $replace original FQCN => replace map
      */
     private function initWith(array $map, array $replace = []): void
     {
         $config = [];
+
         foreach ($map as $original => $override) {
-            $config[$original] = ['class' => $override];
+            if (is_array($override)) {
+                [$originalPath, $overridePath] = $override;
+            } else {
+                $originalPath = $this->fixtureOriginalPath($original);
+                $overridePath = $this->fixtureOverridePath($override);
+            }
+
+            $entry = [
+                'original_class_path' => $originalPath,
+                'override_class_path' => $overridePath,
+            ];
 
             if (isset($replace[$original])) {
-                $config[$original]['replace'] = $replace[$original];
+                $entry['replace'] = $replace[$original];
             }
+
+            $config[$original] = $entry;
         }
 
         $path = sys_get_temp_dir() . '/class-override-e2e-' . uniqid('', true) . '.php';
@@ -73,10 +87,47 @@ final class LoaderTest extends TestCase
         Override::init($path);
     }
 
+    private function fixtureOriginalPath(string $fqcn): string
+    {
+        $short = substr((string) strrchr($fqcn, '\\'), 1);
+
+        $file = match ($short) {
+            'MultiA', 'MultiB', 'MultiSibling' => 'MultiFile',
+            'SameOriginal', 'SameOverride' => 'SameFile',
+            'SiblingBase', 'SiblingChild' => 'SiblingFile',
+            'Throwing' => 'ThrowingFile',
+            default => $short,
+        };
+
+        return __DIR__ . '/Fixtures/Original/' . $file . '.php';
+    }
+
+    private function fixtureOverridePath(string $fqcn): string
+    {
+        $short = substr((string) strrchr($fqcn, '\\'), 1);
+
+        if (str_contains($fqcn, '\\Fixtures\\Original\\')) {
+            return __DIR__ . '/Fixtures/Original/'
+                . ($short === 'SameOverride' ? 'SameFile' : $short)
+                . '.php';
+        }
+
+        $file = match ($short) {
+            'HostHelper', 'HostOverride' => 'HostFile',
+            'CombinedAOverride', 'CombinedBOverride' => 'CombinedFile',
+            default => $short,
+        };
+
+        return __DIR__ . '/Fixtures/Override/' . $file . '.php';
+    }
+
     public function testLoadIgnoresClassesNotInConfig(): void
     {
         $loader = new Loader([
-            'Vendor\\Package\\Target' => ['class' => 'App\\Override\\Target'],
+            'Vendor\\Package\\Target' => [
+                'original_class_path' => __DIR__ . '/Fixtures/Original/BasicClass.php',
+                'override_class_path' => __DIR__ . '/Fixtures/Override/BasicOverride.php',
+            ],
         ]);
 
         $loader->load('Unknown\\Package\\Thing');
@@ -91,7 +142,10 @@ final class LoaderTest extends TestCase
         $target = \Aclips\ClassOverride\Tests\Fixtures\Original\AlreadyDeclared::class;
 
         $loader = new Loader([
-            $target => ['class' => 'App\\Override\\Target'],
+            $target => [
+                'original_class_path' => __DIR__ . '/Fixtures/Original/AlreadyDeclared.php',
+                'override_class_path' => __DIR__ . '/Fixtures/Override/BasicOverride.php',
+            ],
         ]);
 
         $this->expectException(OverrideException::class);
@@ -103,7 +157,10 @@ final class LoaderTest extends TestCase
     public function testLoadThrowsWhenTargetNameIsDeclaredAsInterface(): void
     {
         $loader = new Loader([
-            \Countable::class => ['class' => 'App\\Override\\Target'],
+            \Countable::class => [
+                'original_class_path' => __DIR__ . '/Fixtures/Original/BasicClass.php',
+                'override_class_path' => __DIR__ . '/Fixtures/Override/BasicOverride.php',
+            ],
         ]);
 
         $this->expectException(OverrideException::class);
@@ -118,7 +175,10 @@ final class LoaderTest extends TestCase
         $target = \Aclips\ClassOverride\Tests\Fixtures\Original\DeclaredTrait::class;
 
         $loader = new Loader([
-            $target => ['class' => 'App\\Override\\Target'],
+            $target => [
+                'original_class_path' => __DIR__ . '/Fixtures/Original/DeclaredTrait.php',
+                'override_class_path' => __DIR__ . '/Fixtures/Override/BasicOverride.php',
+            ],
         ]);
 
         $this->expectException(OverrideException::class);
@@ -255,50 +315,12 @@ final class LoaderTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testMissingSourceThrows(): void
-    {
-        $this->initWith([
-            'Vendor\\NoSuch\\Original' => 'Vendor\\NoSuch\\Override',
-        ]);
-
-        $this->expectException(OverrideException::class);
-        $this->expectExceptionMessage('Vendor\\NoSuch\\Original');
-
-        new \Vendor\NoSuch\Original();
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
     public function testWrongParentThrows(): void
     {
-        $this->initWith([SecondClass::class => WrongParentOverride::class]);
-
         $this->expectException(OverrideException::class);
         $this->expectExceptionMessage(SecondClass::class);
 
-        new SecondClass();
-    }
-
-    /**
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testTwoComposerClassLoaders(): void
-    {
-        $second = new \Composer\Autoload\ClassLoader();
-        $second->addPsr4('SecondVendor\\Extra\\', __DIR__ . '/FixturesSecond/');
-        spl_autoload_register([$second, 'loadClass'], true, false);
-
-        $this->initWith([
-            'SecondVendor\\Extra\\ExtraClass' => ExtraOverride::class,
-        ]);
-
-        $object = new \SecondVendor\Extra\ExtraClass();
-
-        $this->assertInstanceOf(ExtraOverride::class, $object);
-        $this->assertSame('extra-override', $object->extra());
+        $this->initWith([SecondClass::class => WrongParentOverride::class]);
     }
 
     /**
@@ -370,34 +392,43 @@ final class LoaderTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testWithoutComposerClassLoaderThrows(): void
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConfiguredClassesResolvedWithoutComposerLookup(): void
     {
-        class_exists(OverrideException::class, true);
+        $originalPath = __DIR__ . '/FixturesKernel/Deal.php';
+        $overridePath = __DIR__ . '/FixturesKernel/DealOverride.php';
 
-        $this->initWith([BasicClass::class => BasicOverride::class]);
+        $this->initWith(['Bitrix\\Kernel\\Deal' => [$originalPath, $overridePath]]);
 
-        $saved = [];
+        $this->assertFalse($this->composerFindFile('Bitrix\\Kernel\\Deal'));
+        $this->assertFalse($this->composerFindFile('Bitrix\\KernelLocal\\DealOverride'));
+
+        $object = new \Bitrix\Kernel\Deal();
+
+        $this->assertInstanceOf(\Bitrix\KernelLocal\DealOverride::class, $object);
+        $this->assertSame('kernel-override', $object->value());
+    }
+
+    private function composerFindFile(string $class): string|false
+    {
         foreach (spl_autoload_functions() as $function) {
             if (
                 is_array($function)
-                && isset($function[0], $function[1])
+                && isset($function[0])
                 && $function[0] instanceof \Composer\Autoload\ClassLoader
             ) {
-                $saved[] = $function;
-                spl_autoload_unregister($function);
+                $file = $function[0]->findFile($class);
+
+                if ($file !== false) {
+                    return $file;
+                }
             }
         }
 
-        try {
-            $this->expectException(OverrideException::class);
-            $this->expectExceptionMessage('Composer ClassLoader');
-
-            new BasicClass();
-        } finally {
-            foreach ($saved as $function) {
-                spl_autoload_register($function, true, false);
-            }
-        }
+        return false;
     }
 
     /**
@@ -559,11 +590,13 @@ final class LoaderTest extends TestCase
     public function testSourceChangeProducesNewCacheEntry(): void
     {
         $this->clearGeneratedCache();
-        $this->writeInvalidationFixture('one');
+        $directory = $this->writeInvalidationFixture('one');
 
         $before = $this->generatedCacheFiles();
 
-        $this->initWith(['Invalidation\\Inv' => 'Invalidation\\InvOverride']);
+        $this->initWith([
+            'Invalidation\\Inv' => [$directory . '/Inv.php', $directory . '/InvOverride.php'],
+        ]);
         $this->assertSame('o:one', (new \Invalidation\Inv())->value());
 
         $this->assertCount(2, array_diff($this->generatedCacheFiles(), $before));
@@ -575,11 +608,13 @@ final class LoaderTest extends TestCase
      */
     public function testChangedSourceIsCompiledAgain(): void
     {
-        $this->writeInvalidationFixture('two');
+        $directory = $this->writeInvalidationFixture('two');
 
         $before = $this->generatedCacheFiles();
 
-        $this->initWith(['Invalidation\\Inv' => 'Invalidation\\InvOverride']);
+        $this->initWith([
+            'Invalidation\\Inv' => [$directory . '/Inv.php', $directory . '/InvOverride.php'],
+        ]);
         $this->assertSame('o:two', (new \Invalidation\Inv())->value());
 
         $this->assertCount(1, array_diff($this->generatedCacheFiles(), $before));
@@ -592,11 +627,13 @@ final class LoaderTest extends TestCase
     public function testConfigChangeProducesNewCacheEntry(): void
     {
         $this->clearGeneratedCache();
-        $this->writeConfigInvalidationFixture();
+        $directory = $this->writeConfigInvalidationFixture();
 
         $before = $this->generatedCacheFiles();
 
-        $this->initWith(['ConfigChange\\Cfg' => 'ConfigChange\\CfgOverride']);
+        $this->initWith([
+            'ConfigChange\\Cfg' => [$directory . '/Cfg.php', $directory . '/CfgOverride.php'],
+        ]);
         $this->assertSame('v', (new \ConfigChange\Cfg())->value());
 
         $this->assertCount(2, array_diff($this->generatedCacheFiles(), $before));
@@ -608,12 +645,12 @@ final class LoaderTest extends TestCase
      */
     public function testChangedReplaceConfigIsCompiledAgain(): void
     {
-        $this->writeConfigInvalidationFixture();
+        $directory = $this->writeConfigInvalidationFixture();
 
         $before = $this->generatedCacheFiles();
 
         $this->initWith(
-            ['ConfigChange\\Cfg' => 'ConfigChange\\CfgOverride'],
+            ['ConfigChange\\Cfg' => [$directory . '/Cfg.php', $directory . '/CfgOverride.php']],
             ['ConfigChange\\Cfg' => ['value' => ['visibility' => 'public']]]
         );
         $this->assertSame('v', (new \ConfigChange\Cfg())->value());
@@ -621,7 +658,7 @@ final class LoaderTest extends TestCase
         $this->assertCount(1, array_diff($this->generatedCacheFiles(), $before));
     }
 
-    private function writeInvalidationFixture(string $value): void
+    private function writeInvalidationFixture(string $value): string
     {
         $directory = sys_get_temp_dir() . '/class-override-invalidation-src';
 
@@ -641,12 +678,10 @@ final class LoaderTest extends TestCase
             . ' { public function value(): string { return "o:" . parent::value(); } }'
         );
 
-        $loader = new \Composer\Autoload\ClassLoader();
-        $loader->addPsr4('Invalidation\\', $directory);
-        spl_autoload_register([$loader, 'loadClass'], true, false);
+        return $directory;
     }
 
-    private function writeConfigInvalidationFixture(): void
+    private function writeConfigInvalidationFixture(): string
     {
         $directory = sys_get_temp_dir() . '/class-override-config-invalidation';
 
@@ -663,8 +698,6 @@ final class LoaderTest extends TestCase
             '<?php namespace ConfigChange; class CfgOverride extends \\ConfigChange\\Cfg {}'
         );
 
-        $loader = new \Composer\Autoload\ClassLoader();
-        $loader->addPsr4('ConfigChange\\', $directory);
-        spl_autoload_register([$loader, 'loadClass'], true, false);
+        return $directory;
     }
 }

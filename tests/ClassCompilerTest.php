@@ -320,4 +320,56 @@ final class ClassCompilerTest extends TestCase
         $this->assertSame(dirname(realpath($path)), $object->dir());
         $this->assertSame($virtual . '::method', $object->method());
     }
+
+    public function testDiscoverChildClassFindsExtendingClass(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Parent1 {} class Child1 extends Parent1 {} class Other1 {}"
+        );
+
+        $this->assertSame(
+            $ns . '\\Child1',
+            $this->compiler->discoverChildClass($path, $ns . '\\Parent1')
+        );
+    }
+
+    public function testDiscoverChildClassFindsFullyQualifiedExtendingClass(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Parent2 {} class Child2 extends \\$ns\\Parent2 {}"
+        );
+
+        $this->assertSame(
+            $ns . '\\Child2',
+            $this->compiler->discoverChildClass($path, $ns . '\\Parent2')
+        );
+    }
+
+    public function testDiscoverChildClassFailsWhenNoExtendingClass(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file("<?php namespace $ns; class Lonely {}");
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('No class extending');
+
+        $this->compiler->discoverChildClass($path, $ns . '\\Parent');
+    }
+
+    public function testDiscoverChildClassFailsWhenAmbiguous(): void
+    {
+        $ns = $this->namespace();
+        $path = $this->file(
+            "<?php namespace $ns; class Parent3 {}"
+            . ' if ($flag) { class ChildA extends Parent3 {} }'
+            . ' else { class ChildB extends Parent3 {} }'
+        );
+
+        $this->expectException(OverrideException::class);
+        $this->expectExceptionMessage('More than one class extending');
+
+        $this->compiler->discoverChildClass($path, $ns . '\\Parent3');
+    }
 }
